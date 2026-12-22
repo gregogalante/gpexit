@@ -300,7 +300,7 @@ fn cancellation_preserves_completed_rows_and_resume_reuses_them() -> Result<()> 
     tasks.cancel();
     tasks.wait();
     assert!(
-        tasks.status().status.starts_with("Interrotto"),
+        tasks.status().status.starts_with("Cancelled"),
         "{}",
         tasks.status().status
     );

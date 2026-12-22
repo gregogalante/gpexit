@@ -1,6 +1,6 @@
 # GPExit
 
-GPExit is a desktop app for taking control of your Google Photos archive. Import Takeout ZIP files, browse your photos, correct capture dates, review cleanup suggestions, and create encrypted annual backups. All processing happens locally on your computer.
+GPExit is a desktop app for taking control of your Google Photos archive. Import Takeout ZIP files, browse your photos, correct capture dates, review cleanup suggestions, and create encrypted annual backups. All processing happens locally on your computer. The interface is available in English (default) and Italian; switch it in Settings.
 
 ## Get started
 

@@ -18,7 +18,8 @@ button {
   min-height: 35px;
   padding: 8px 13px;
   border: 1px solid #d6ded3;
-  border-radius: 7px;
+  border-radius: 8px;
+  transition: background-color .15s, border-color .15s;
   background: #fff;
   color: var(--ink);
   font-size: 12px;
@@ -52,15 +53,15 @@ aside {
   overflow-y: auto;
 }
 .brand { display: flex; align-items: center; gap: 11px; padding: 0 10px; font-size: 23px; font-weight: 720; letter-spacing: -1px; }
-.brand-mark { display: grid; place-items: center; width: 34px; height: 38px; border-radius: 10px 10px 10px 3px; background: var(--accent); color: white; font-size: 21px; font-weight: 580; }
+.brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; background: linear-gradient(150deg, #3d7259, #254a3a); color: white; font-size: 15px; font-weight: 600; letter-spacing: 0; box-shadow: 0 4px 10px #254a3a33; }
 .brand-caption { display: block; margin-top: 4px; font-size: 10px; font-weight: 450; letter-spacing: .1px; color: #73806f; }
 .nav-caption { margin: 36px 12px 12px; font-size: 10px; font-weight: 650; color: #7c8676; text-transform: uppercase; letter-spacing: 1.1px; }
 nav { display: grid; gap: 5px; }
 nav button { position: relative; display: flex; align-items: center; gap: 11px; padding: 12px 11px; min-height: 43px; text-align: left; white-space: nowrap; font-size: 13px; font-weight: 480; border-color: transparent; background: transparent; }
 nav button.active { color: #284d38; font-weight: 650; background: #fff; border-color: #e0e7d9; box-shadow: 0 2px 3px #23382005; }
-nav button.active::before { content: ''; position: absolute; left: -1px; width: 3px; height: 17px; border-radius: 0 3px 3px 0; background: #547452; }
-.nav-number { color: #919b8a; font-size: 10px; font-variant-numeric: tabular-nums; }
-nav button.active .nav-number { color: #5f7a56; }
+nav button.active { box-shadow: 0 3px 10px #23382012; }
+.nav-icon { width: 17px; height: 17px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; opacity: .65; }
+nav button.active .nav-icon { opacity: 1; }
 nav button:disabled { background: transparent; border-color: transparent; color: #9aa393; }
 nav button.active:disabled { background: #fff; }
 .aside-note { margin: auto 10px 0; padding-top: 34px; font-size: 11px; font-weight: 560; color: #65755e; line-height: 1.7; }
@@ -68,7 +69,7 @@ nav button.active:disabled { background: #fff; }
 .local-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #77936b; margin-right: 7px; }
 main { min-width: 0; max-width: 1800px; padding: 30px 32px 20px; }
 .page-header { display: flex; justify-content: space-between; align-items: center; gap: 20px; min-height: 58px; margin-bottom: 23px; }
-h1 { margin: 0 0 6px; font-size: 26px; font-weight: 670; letter-spacing: -.8px; line-height: 1.2; }
+h1 { margin: 0 0 6px; font-size: 28px; font-weight: 700; letter-spacing: -.8px; line-height: 1.2; }
 h2 { margin: 0 0 6px; font-size: 16px; font-weight: 630; letter-spacing: -.25px; line-height: 1.4; }
 h3 { margin: 0; }
 p { margin: 0; color: var(--muted); line-height: 1.6; font-size: 12px; }
@@ -85,7 +86,7 @@ p { margin: 0; color: var(--muted); line-height: 1.6; font-size: 12px; }
 .storage-stat strong { font-size: 16px; font-weight: 630; letter-spacing: -.3px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .stats-note { font-size: 10px; color: #87907e; white-space: nowrap; }
 .storage-refresh { min-height: 30px; font-size: 10px; padding: 6px; align-self: start; }
-.card { border: 1px solid var(--line); border-radius: 9px; background: var(--surface); padding: 22px; margin-bottom: 18px; }
+.card { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 22px; margin-bottom: 18px; box-shadow: 0 1px 2px #23382008, 0 8px 24px -18px #23382030; }
 .section-heading, .view-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .section-heading { margin-bottom: 17px; }
 .section-heading p { max-width: 650px; }
@@ -132,7 +133,8 @@ label.file:has(input:checked) { background: #f1f6ed; }
 .filter-row select { min-width: 110px; }
 .filter-row > button { min-height: 37px; }
 .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(225px, 1fr)); gap: 16px; }
-.gallery-card { min-width: 0; padding: 10px; margin-bottom: 0; overflow: hidden; }
+.gallery-card { min-width: 0; padding: 10px; margin-bottom: 0; overflow: hidden; transition: border-color .15s, box-shadow .15s; }
+.gallery-card:hover { border-color: #c3d1bb; box-shadow: 0 10px 26px -16px #23382055; }
 .preview { position: relative; display: flex; justify-content: center; align-items: center; min-height: 250px; background: #eef0e9; border-radius: 5px; overflow: hidden; }
 .preview::before { content: ''; position: absolute; width: 26px; height: 21px; border: 1px solid #cdd7c6; border-radius: 3px; transform: rotate(-5deg); pointer-events: none; }
 .preview img, .preview video { display: block; position: relative; z-index: 1; width: 100%; height: 100%; object-fit: contain; max-height: 430px; }
@@ -174,6 +176,7 @@ label.file:has(input:checked) { background: #f1f6ed; }
 .folder-choice .path { min-width: 0; flex: 1; padding: 10px 12px; border: 1px solid #e5eade; border-radius: 5px; background: #f9fbf6; }
 .folder-choice button { flex-shrink: 0; }
 .settings-intro { max-width: 1000px; }
+.language-field { max-width: 220px; }
 .settings-intro .section-heading { margin-bottom: 22px; }
 .settings-intro h2 { font-size: 19px; }
 .settings-save { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
@@ -253,7 +256,7 @@ footer .path { color: #89957d; }
   .brand-caption, .aside-note, .nav-caption { display: none; }
   nav { display: flex; overflow-x: auto; }
   nav button { flex-shrink: 0; min-height: 35px; padding: 9px; font-size: 12px; }
-  .nav-number { display: none; }
+  .nav-icon { display: none; }
   main { padding: 22px 16px; }
   .page-header { align-items: start; }
   h1 { font-size: 23px; }

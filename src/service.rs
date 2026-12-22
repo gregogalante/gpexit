@@ -123,11 +123,11 @@ impl Engine {
     fn idle_guard(&self) -> Result<MutexGuard<'_, ()>> {
         let guard = match self.gate.try_lock() {
             Ok(guard) => guard,
-            Err(TryLockError::WouldBlock) => bail!("Attendere la fine dell’operazione in corso."),
+            Err(TryLockError::WouldBlock) => bail!("Wait for the current operation to finish."),
             Err(_) => bail!("Application state unavailable; restart GPExit."),
         };
         if self.tasks.running() {
-            bail!("Attendere la fine del task.");
+            bail!("Wait for the current task to finish.");
         }
         Ok(guard)
     }
@@ -241,7 +241,7 @@ impl Engine {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                 {
-                    bail!("Le password di esportazione non coincidono.");
+                    bail!("Export passwords do not match.");
                 }
                 vec![]
             } else if action == "analyze" {

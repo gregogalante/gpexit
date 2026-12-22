@@ -311,7 +311,7 @@ fn export_password_confirmation_rejects_mismatches_without_starting_task() -> Re
         json!({"action":"export","password":"","password_confirmation":"secret"}),
     ] {
         let error = engine.request("POST", "/api/tasks", body).unwrap_err();
-        assert!(error.to_string().contains("non coincidono"));
+        assert!(error.to_string().contains("do not match"));
         assert!(!engine.tasks.running());
     }
     assert_eq!(fs::read_dir(&fixture.folders.exports)?.count(), 0);
@@ -342,7 +342,7 @@ fn task_routes_import_and_export_real_zip_contents() -> Result<()> {
     engine.tasks.wait();
     assert_eq!(
         engine.tasks.status().status,
-        "Completato",
+        "Completed",
         "{:?}",
         engine.tasks.status().log
     );
@@ -359,7 +359,7 @@ fn task_routes_import_and_export_real_zip_contents() -> Result<()> {
     engine.tasks.wait();
     assert_eq!(
         engine.tasks.status().status,
-        "Completato",
+        "Completed",
         "{:?}",
         engine.tasks.status().log
     );
@@ -397,7 +397,7 @@ fn folders_and_mutations_are_blocked_while_a_task_runs() -> Result<()> {
     assert!(gallery_result.is_err());
     assert_eq!(state_result?["task"]["running"], true);
     assert!(!engine.tasks.running());
-    assert!(engine.tasks.status().status.starts_with("Interrotto"));
+    assert!(engine.tasks.status().status.starts_with("Cancelled"));
     assert_eq!(engine.configured_folders()?, fixture.folders);
     Ok(())
 }
