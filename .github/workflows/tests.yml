@@ -4,7 +4,10 @@ on:
   push:
     branches:
       - '**'
+    # Website and docs changes do not affect the app.
+    paths-ignore: &non-app ["site/**", "docs/**", "**.md", "LICENSE", ".github/workflows/pages.yml"]
   pull_request:
+    paths-ignore: *non-app
 
 permissions:
   contents: read
