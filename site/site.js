@@ -3,9 +3,9 @@
 const API = 'https://api.github.com/repos/gregogalante/gpexit/releases/latest'
 
 const LABELS = {
-  'macos-arm64.dmg': 'Download for macOS',
-  'windows-x64-setup.exe': 'Download for Windows',
-  'linux-x64.AppImage': 'Download for Linux'
+  'macos-arm64.dmg': 'Download free for macOS',
+  'windows-x64-setup.exe': 'Download free for Windows',
+  'linux-x64.AppImage': 'Download free for Linux'
 }
 
 function detectAsset () {
