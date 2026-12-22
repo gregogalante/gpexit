@@ -107,6 +107,8 @@ footer a { color: var(--muted); }
   footer { padding-top: 24px; padding-bottom: 32px; }
   .hero { padding: 40px 0 48px; }
   .button:not(.small) { flex: 1 1 100%; }
-  nav .quiet-link { display: none; }
+  nav .quiet-link:not(.lang) { display: none; }
+  nav { gap: 10px; }
+  .button.small { padding: 0 12px; white-space: nowrap; }
   .downloads li span { flex-basis: 100%; }
 }

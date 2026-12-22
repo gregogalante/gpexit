@@ -2,11 +2,16 @@
 // the releases page when the API is unavailable or rate limited.
 const API = 'https://api.github.com/repos/gregogalante/gpexit/releases/latest'
 
-const LABELS = {
-  'macos-arm64.dmg': 'Download free for macOS',
-  'windows-x64-setup.exe': 'Download free for Windows',
-  'linux-x64.AppImage': 'Download free for Linux'
+const PLATFORMS = {
+  'macos-arm64.dmg': 'macOS',
+  'windows-x64-setup.exe': 'Windows',
+  'linux-x64.AppImage': 'Linux'
 }
+
+const TEXT = {
+  en: { download: 'Download free for', others: 'Other platforms below', firstLaunch: 'First launch on macOS' },
+  it: { download: 'Scarica gratis per', others: 'Altre piattaforme più sotto', firstLaunch: 'Primo avvio su macOS' }
+}[document.documentElement.lang]
 
 function detectAsset () {
   const platform = (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent).toLowerCase()
@@ -42,11 +47,11 @@ function applyRelease (release) {
   if (url) {
     const primary = document.getElementById('primary-download')
     primary.href = url
-    primary.textContent = LABELS[suffix]
+    primary.textContent = `${TEXT.download} ${PLATFORMS[suffix]}`
     const note = document.getElementById('release-note')
-    note.textContent = `${version} · Other platforms below`
+    note.textContent = `${version} · ${TEXT.others}`
     if (suffix.startsWith('macos')) {
-      note.append(' · ', Object.assign(document.createElement('a'), { href: '#macos', textContent: 'First launch on macOS' }))
+      note.append(' · ', Object.assign(document.createElement('a'), { href: '#macos', textContent: TEXT.firstLaunch }))
     }
   }
 }

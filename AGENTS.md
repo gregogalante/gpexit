@@ -16,7 +16,7 @@ GPExit is a standalone Rust/Tauri desktop application for importing Google Photo
 - `src/main.rs`: native window, folder/save dialogs, IPC, asset scopes, and shutdown.
 - `ui/`: bundled frontend assets without a Node build step. UI text is written in English and passed through `t()`; Italian translations live in `ui/i18n.js`. The Rust engine emits English only.
 - `tests/`: temporary-fixture integration tests.
-- `site/`: static GitHub Pages website, deployed by `.github/workflows/pages.yml`.
+- `site/`: static GitHub Pages website (English at `/`, Italian at `/it/`), deployed by `.github/workflows/pages.yml`.
 
 ## Data and safety
 
