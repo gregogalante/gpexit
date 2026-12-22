@@ -25,7 +25,7 @@ impl Default for TaskStatus {
     fn default() -> Self {
         Self {
             running: false,
-            status: "Pronto".into(),
+            status: "Ready".into(),
             log: VecDeque::new(),
             done: 0,
             total: 0,
@@ -112,12 +112,12 @@ impl TaskManager {
         {
             let mut state = self.state.0.lock().unwrap_or_else(|e| e.into_inner());
             if state.running {
-                bail!("Un task è già in esecuzione.");
+                bail!("A task is already running.");
             }
             self.cancelled.store(false, Ordering::Relaxed);
             *state = TaskStatus {
                 running: true,
-                status: "In esecuzione".into(),
+                status: "Running".into(),
                 ..TaskStatus::default()
             };
         }
@@ -133,24 +133,24 @@ impl TaskManager {
                     Ok(Ok(result)) => {
                         context.log(result.to_string());
                         let status = if context.is_cancelled() {
-                            "Interrotto: i file completati sono conservati"
+                            "Cancelled: completed files are kept"
                         } else {
-                            "Completato"
+                            "Completed"
                         };
                         (status.to_string(), Some(result))
                     }
                     Ok(Err(error)) => {
                         context.log(format!("{error:#}"));
                         let status = if context.is_cancelled() {
-                            "Interrotto: i file completati sono conservati".into()
+                            "Cancelled: completed files are kept".into()
                         } else {
-                            "Fallito".into()
+                            "Failed".into()
                         };
                         (status, None)
                     }
                     Err(_) => {
                         context.log("Unexpected task failure; completed files remain available.");
-                        ("Fallito".into(), None)
+                        ("Failed".into(), None)
                     }
                 };
                 let mut state = manager.state.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -162,7 +162,7 @@ impl TaskManager {
         if let Err(error) = spawned {
             let mut state = self.state.0.lock().unwrap_or_else(|e| e.into_inner());
             state.running = false;
-            state.status = "Fallito".into();
+            state.status = "Failed".into();
             self.state.1.notify_all();
             return Err(error.into());
         }
@@ -187,7 +187,7 @@ mod tests {
         tasks.cancel();
         tasks.wait();
         assert!(!tasks.running());
-        assert!(tasks.status().status.starts_with("Interrotto"));
+        assert!(tasks.status().status.starts_with("Cancelled"));
         Ok(())
     }
 }

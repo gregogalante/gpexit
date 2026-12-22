@@ -360,7 +360,7 @@ fn cancellation_before_import_leaves_no_partial_media() -> Result<()> {
     })?;
     manager.cancel();
     manager.wait();
-    assert!(manager.status().status.starts_with("Interrotto"));
+    assert!(manager.status().status.starts_with("Cancelled"));
     assert!(files::media_files(&fixture.folders.gallery)?.is_empty());
     Ok(())
 }

@@ -17,15 +17,15 @@ let browseLoaded = false
 let galleryOptionsLoaded = false
 let trashLoaded = false
 const titles = {
-  inputs: ['Inputs e importazione', 'Scegli gli archivi da aggiungere alla tua gallery.'],
-  gallery: ['Gallery e date', 'Sfoglia i tuoi ricordi e scegli cosa conservare.'],
-  cleanup: ['Pulizia assistita', 'Rivedi file grandi, scatti ravvicinati e suggerimenti visivi locali.'],
-  exports: ['Esportazione ZIP', 'Prepara una copia annuale del tuo archivio.'],
-  tasks: ['Attività', 'Segui le operazioni in corso e consulta il risultato.'],
-  settings: ['Impostazioni', 'Scegli dove conservare i tuoi archivi.']
+  inputs: [t('Inputs and import'), t('Choose the archives to add to your gallery.')],
+  gallery: [t('Gallery & dates'), t('Browse your memories and choose what to keep.')],
+  cleanup: [t('Assisted cleanup'), t('Review large files, nearby shots, and local visual suggestions.')],
+  exports: [t('ZIP export'), t('Prepare a yearly copy of your archive.')],
+  tasks: [t('Activity'), t('Follow running operations and check the result.')],
+  settings: [t('Settings'), t('Choose where to keep your archives.')]
 }
 function showError(error) {
-  $('error').textContent = error?.message || String(error)
+  $('error').textContent = t(error?.message || String(error))
   $('error').hidden = false
   $('error-box').hidden = false
 }
@@ -47,7 +47,7 @@ function view(name) {
 }
 async function api(path, body) {
   if (!state.configured && !['/api/state', '/api/settings'].includes(path)) {
-    throw new Error('Scegli e salva le tre cartelle nelle impostazioni prima di iniziare.')
+    throw new Error(t('Choose and save the three folders in Settings before you start.'))
   }
   const result = await native.invoke('api_request', {
     method: body === undefined ? 'GET' : 'POST', path, body: body === undefined ? null : body
@@ -76,7 +76,7 @@ function element(tag, className, text) {
 function actionButton(label, operation, className = '') {
   const button = element('button', className, label)
   button.dataset.mutation = ''
-  if (label.includes('cestino')) button.title = 'Il file resta sul disco e può essere ripristinato dalla Gallery.'
+  if (label === t('Move to trash')) button.title = t('The file stays on disk and can be restored from the Gallery.')
   button.addEventListener('click', () => run(operation, true))
   return button
 }
@@ -90,11 +90,11 @@ async function withLoading(id, operation) {
   root.setAttribute('aria-busy', 'true')
   root.classList.toggle('is-loading', true)
   const hadContent = root.children.length > 0
-  if (!hadContent) root.append(emptyState('Caricamento…', 'Preparazione dei file da visualizzare.'))
+  if (!hadContent) root.append(emptyState(t('Loading…'), t('Preparing files to display.')))
   try { return await operation() } catch (error) {
     const countId = { 'gallery-items': 'browse-count', conflicts: 'conflict-count' }[id]
-    if (countId) $(countId).textContent = 'Caricamento non riuscito. Aggiorna per riprovare.'
-    if (!hadContent) root.replaceChildren(emptyState('Caricamento non riuscito', 'Controlla il messaggio di errore e aggiorna la vista per riprovare.'))
+    if (countId) $(countId).textContent = t('Loading failed. Refresh to try again.')
+    if (!hadContent) root.replaceChildren(emptyState(t('Loading failed'), t('Check the error message and refresh the view to try again.')))
     throw error
   } finally {
     root.setAttribute('aria-busy', 'false')
@@ -104,7 +104,7 @@ async function withLoading(id, operation) {
 function updateInputSelection() {
   const selected = $('input-list').querySelectorAll('input:checked').length
   const total = (state.inputs || []).length
-  $('input-summary').textContent = total ? `${selected} di ${total} ZIP selezionati` : 'Aggiungi i tuoi archivi per iniziare.'
+  $('input-summary').textContent = total ? t('{selected} of {total} ZIP files selected', { selected, total }) : t('Add your archives to get started.')
   const locked = busy || state.task.running || !state.configured
   $('select-inputs').disabled = locked || !total || selected === total
   $('clear-inputs').disabled = locked || !selected
@@ -135,8 +135,8 @@ function renderFiles(id, files, selectable) {
   const selected = new Set([...root.querySelectorAll('input:checked')].map(input => input.value))
   root.replaceChildren()
   if (!files.length) root.append(emptyState(
-    selectable ? 'Nessuno ZIP da importare' : 'Nessuna esportazione disponibile',
-    selectable ? 'Aggiungi gli ZIP nella cartella Inputs, poi aggiorna l’elenco.' : 'Crea gli archivi annuali per ritrovarli qui.'
+    selectable ? t('No ZIP files to import') : t('No exports yet'),
+    selectable ? t('Add ZIP files to the Inputs folder, then refresh the list.') : t('Create yearly archives to see them here.')
   ))
   for (const file of files) {
     const row = element('label', 'file')
@@ -146,7 +146,7 @@ function renderFiles(id, files, selectable) {
       checkbox.value = file.name
       checkbox.checked = selected.has(file.name)
       checkbox.disabled = state.task.running || busy
-      checkbox.setAttribute('aria-label', 'Importa ' + file.name)
+      checkbox.setAttribute('aria-label', t('Import {name}', { name: file.name }))
       checkbox.addEventListener('change', updateInputSelection)
       row.append(checkbox)
     }
@@ -181,24 +181,24 @@ async function refreshStorage() {
   if (!state.configured) return
   const storage = await api('/api/storage')
   const cards = []
-  for (const [key, label] of [['inputs', 'Inputs'], ['gallery', 'Gallery'], ['exports', 'Exports'], ['trash', 'Cestino']]) {
+  for (const [key, label] of [['inputs', 'Inputs'], ['gallery', 'Gallery'], ['exports', 'Exports'], ['trash', t('Trash')]]) {
     const stat = storage[key]
     const card = element('div', 'storage-stat')
-    card.append(element('span', 'muted', label), element('strong', '', bytes(stat.bytes)), element('span', 'stats-note', `${stat.files} file`))
+    card.append(element('span', 'muted', label), element('strong', '', bytes(stat.bytes)), element('span', 'stats-note', t('{count} files', { count: stat.files })))
     cards.push(card)
   }
   const disk = element('div', 'storage-stat')
-  disk.append(element('span', 'muted', 'Disco libero'), element('strong', '', bytes(storage.disk.free)), element('span', 'stats-note', `su ${bytes(storage.disk.total)}`))
+  disk.append(element('span', 'muted', t('Free disk space')), element('strong', '', bytes(storage.disk.free)), element('span', 'stats-note', t('of {size}', { size: bytes(storage.disk.total) })))
   cards.push(disk)
   $('storage').replaceChildren(...cards)
 }
 async function refresh() {
   const wasRunning = state.task.running
   state = await api('/api/state')
-  $('status').textContent = state.task.running ? 'Operazione in corso' : (state.task.status || 'Pronto')
+  $('status').textContent = state.task.running ? t('Operation in progress') : t(state.task.status || 'Ready')
   $('status').dataset.running = String(state.task.running)
-  $('status').dataset.error = String(state.task.status === 'Fallito')
-  $('gallery-path').textContent = state.folders?.gallery || state.gallery || 'Non configurata'
+  $('status').dataset.error = String(state.task.status === 'Failed')
+  $('gallery-path').textContent = state.folders?.gallery || state.gallery || t('Not configured')
   $('gallery-path').title = $('gallery-path').textContent
   $('storage-overview').hidden = !state.configured
   if (!state.configured) {
@@ -209,7 +209,7 @@ async function refresh() {
   }
   renderProgress()
   const log = Array.isArray(state.task.log) ? state.task.log.join('\n') : state.task.log
-  const logText = log || 'Il dettaglio comparirà qui quando avvierai un’operazione.'
+  const logText = log || t('Details will appear here when you start an operation.')
   if ($('log').textContent !== logText) $('log').textContent = logText
   setBusy()
   if ((wasRunning || cleanupTask) && !state.task.running && state.configured) {
@@ -227,14 +227,14 @@ async function task(action) {
   const body = { action }
   if (action === 'import') {
     body.inputs = [...$('input-list').querySelectorAll('input:checked')].map(input => input.value)
-    if (!body.inputs.length) throw new Error('Seleziona almeno uno ZIP da importare.')
+    if (!body.inputs.length) throw new Error(t('Select at least one ZIP file to import.'))
     body.password = $('import-password').value
     body.workers = Number($('workers').value)
   }
   if (action === 'export') {
     body.password = $('export-password').value
     body.password_confirmation = $('export-password-confirmation').value
-    if (body.password !== body.password_confirmation) throw new Error('Le password di esportazione non coincidono.')
+    if (body.password !== body.password_confirmation) throw new Error(t('Export passwords do not match.'))
   }
   await api('/api/tasks', body)
   cleanupTask = action === 'analyze' ? { kind: 'analyze' } : null
@@ -274,7 +274,7 @@ async function drainPreviews() {
 }
 function previewError(media) {
   if (!media.isConnected) return
-  media.parentElement.replaceChildren(element('span', 'muted', 'Anteprima non disponibile per questo formato.'))
+  media.parentElement.replaceChildren(element('span', 'muted', t('No preview available for this format.')))
 }
 function mediaPreview(item) {
   const preview = element('div', 'preview')
@@ -298,11 +298,11 @@ function clearPreviews(root) {
 }
 function dateInfo(label, value) {
   const block = element('div', 'date-info')
-  block.append(element('span', 'muted', label), element('strong', '', value || 'Non disponibile'))
+  block.append(element('span', 'muted', label), element('strong', '', value || t('Not available')))
   return block
 }
 async function saveDate(item, date, keepGoogle = false) {
-  if (!keepGoogle && !date) throw new Error('Scegli una data valida.')
+  if (!keepGoogle && !date) throw new Error(t('Choose a valid date.'))
   cleanupLoaded = false
   await api(keepGoogle ? '/api/keep' : '/api/correct', keepGoogle ? { path: item.path } : { path: item.path, date })
   browseLoaded = false
@@ -313,33 +313,33 @@ function renderConflict(item) {
   const card = element('article', 'card review')
   const details = document.createElement('div')
   const dates = element('div', 'dates')
-  dates.append(dateInfo('Nome file', item.filename_date), dateInfo('Google · UTC', item.google_date), dateInfo('EXIF', item.exif_date), dateInfo('Data attuale', item.current_date))
+  dates.append(dateInfo(t('Filename'), item.filename_date), dateInfo('Google · UTC', item.google_date), dateInfo('EXIF', item.exif_date), dateInfo(t('Current date'), item.current_date))
   const picker = document.createElement('input')
   picker.type = 'date'
   picker.dataset.operation = ''
-  picker.setAttribute('aria-label', 'Data da impostare per ' + item.path)
+  picker.setAttribute('aria-label', t('Date to set for {path}', { path: item.path }))
   picker.value = item.filename_date || ''
   const quick = element('div', 'quick')
-  for (const [label, value] of [['Nome file', item.filename_date], ['Google', item.google_date], ['EXIF', item.exif_date], ['Attuale', item.current_date]]) {
+  for (const [label, value] of [[t('Filename'), item.filename_date], ['Google', item.google_date], ['EXIF', item.exif_date], [t('Current'), item.current_date]]) {
     if (!value) continue
     quick.append(actionButton(label, async () => { picker.value = value }))
   }
   const actions = element('div', 'row')
-  actions.append(actionButton('Imposta data', () => saveDate(item, picker.value), 'primary'), actionButton('Conferma data Google', () => saveDate(item, null, true)))
+  actions.append(actionButton(t('Set date'), () => saveDate(item, picker.value), 'primary'), actionButton(t('Confirm Google date'), () => saveDate(item, null, true)))
   details.append(element('h2', '', item.path.split('/').pop()), element('p', 'path muted', item.path), dates, picker, quick, actions)
   card.append(mediaPreview(item), details)
   return card
 }
 async function loadConflicts(target = 1, refresh = false) {
   return withLoading('conflicts', async () => {
-    $('conflict-count').textContent = 'Scansione in corso…'
+    $('conflict-count').textContent = t('Scanning…')
     const result = await api('/api/conflicts?page=' + target + (refresh ? '&refresh=1' : ''))
     page = result.page
     pages = result.pages
-    $('conflict-count').textContent = `${result.total} file da verificare`
+    $('conflict-count').textContent = t('{count} files to review', { count: result.total })
     clearPreviews($('conflicts'))
     $('conflicts').append(...result.items.map(renderConflict))
-    if (!result.items.length) $('conflicts').append(emptyState('Nessuna discrepanza rilevata', 'Nessuna discrepanza da verificare tra i nomi riconosciuti e le date Google disponibili.'))
+    if (!result.items.length) $('conflicts').append(emptyState(t('No mismatches found'), t('Recognized filenames and available Google dates all agree.')))
     $('pager').hidden = pages <= 1
     $('page-label').textContent = `${page} / ${pages}`
   })
@@ -354,16 +354,16 @@ async function galleryAction(action, item) {
 function renderGalleryItem(item) {
   const card = element('article', 'card gallery-card')
   const actions = element('div', 'row')
-  const keep = actionButton(item.kept ? 'Già tenuta' : 'Tieni', () => galleryAction('keep', item), item.kept ? 'kept-badge' : 'primary')
+  const keep = actionButton(item.kept ? t('Kept') : t('Keep'), () => galleryAction('keep', item), item.kept ? 'kept-badge' : 'primary')
   keep.dataset.kept = String(item.kept)
   keep.disabled = item.kept
-  actions.append(keep, actionButton('Sposta nel cestino', () => galleryAction('trash', item)))
+  actions.append(keep, actionButton(t('Move to trash'), () => galleryAction('trash', item)))
   card.append(mediaPreview(item), element('p', 'path', item.path), element('span', 'muted', bytes(item.size)), actions)
   return card
 }
 async function loadGalleryOptions() {
   const options = await api('/api/gallery/options')
-  for (const [id, values, placeholder] of [['year-filter', options.years, 'Tutti gli anni'], ['month-filter', options.months, 'Tutti i mesi']]) {
+  for (const [id, values, placeholder] of [['year-filter', options.years, t('All years')], ['month-filter', options.months, t('All months')]]) {
     const select = $(id)
     const current = select.value
     select.replaceChildren()
@@ -371,7 +371,7 @@ async function loadGalleryOptions() {
     all.value = ''
     select.append(all)
     for (const value of values) {
-      const option = element('option', '', value === 'Unknown year' ? 'Anno sconosciuto' : value === 'Unknown month' ? 'Mese sconosciuto' : value)
+      const option = element('option', '', value === 'Unknown year' ? t('Unknown year') : value === 'Unknown month' ? t('Unknown month') : value)
       option.value = value
       select.append(option)
     }
@@ -381,7 +381,7 @@ async function loadGalleryOptions() {
 }
 async function loadGallery(target = 1, refresh = false) {
   return withLoading('gallery-items', async () => {
-    $('browse-count').textContent = 'Caricamento gallery…'
+    $('browse-count').textContent = t('Loading gallery…')
     if (refresh) {
       await api('/api/gallery?page=1&refresh=1')
       galleryOptionsLoaded = false
@@ -392,10 +392,10 @@ async function loadGallery(target = 1, refresh = false) {
     browsePage = result.page
     browsePages = result.pages
     browseLoaded = true
-    $('browse-count').textContent = `${result.total} file · ${$('review-filter').value === 'pending' ? 'Da rivedere' : 'Tutta la gallery'}`
+    $('browse-count').textContent = `${t('{count} files', { count: result.total })} · ${$('review-filter').value === 'pending' ? t('To review') : t('Whole gallery')}`
     clearPreviews($('gallery-items'))
     $('gallery-items').append(...result.items.map(renderGalleryItem))
-    if (!result.items.length) $('gallery-items').append(emptyState('Nessun file in questa vista', $('review-filter').value === 'pending' ? 'Hai rivisto tutti i file visibili. Scegli Tutti i file o cambia anno e mese per continuare.' : 'Prova a cambiare i filtri o importa nuovi ZIP nella gallery.'))
+    if (!result.items.length) $('gallery-items').append(emptyState(t('No files in this view'), $('review-filter').value === 'pending' ? t('You have reviewed every visible file. Choose All files or change year and month to continue.') : t('Try other filters or import new ZIP files into the gallery.')))
     $('browse-pager').hidden = browsePages <= 1
     $('browse-page-label').textContent = `${browsePage} / ${browsePages}`
   })
@@ -413,14 +413,14 @@ async function loadTrash(target = 1) {
     trashPage = result.page
     trashPages = result.pages
     trashLoaded = true
-    $('trash-count').textContent = `${result.total} file nel cestino. Restano sul disco e possono essere ripristinati.`
+    $('trash-count').textContent = t('{count} files in the trash. They stay on disk and can be restored.', { count: result.total })
     $('trash-items').replaceChildren()
     for (const item of result.items) {
       const row = element('div', 'file trash-row')
-      row.append(element('span', 'file-name path', item.path), element('span', 'size', bytes(item.size)), actionButton('Ripristina', () => restore(item)))
+      row.append(element('span', 'file-name path', item.path), element('span', 'size', bytes(item.size)), actionButton(t('Restore'), () => restore(item)))
       $('trash-items').append(row)
     }
-    if (!result.items.length) $('trash-items').append(emptyState('Cestino vuoto', 'I file spostati qui resteranno sul disco e potranno essere ripristinati.'))
+    if (!result.items.length) $('trash-items').append(emptyState(t('Trash is empty'), t('Files moved here stay on disk and can be restored.')))
     $('trash-pager').hidden = trashPages <= 1
     $('trash-page-label').textContent = `${trashPage} / ${trashPages}`
   })
@@ -455,41 +455,41 @@ function renderProgress() {
   if (total > 0) {
     $('task-progress').max = total
     $('task-progress').value = Math.min(done, total)
-    $('progress-label').textContent = `${done} / ${total}${task.cancel_requested ? ' · Annullamento richiesto' : ''}`
+    $('progress-label').textContent = `${done} / ${total}${task.cancel_requested ? t(' · Cancellation requested') : ''}`
   } else {
     $('task-progress').removeAttribute('value')
-    $('progress-label').textContent = task.running ? (task.cancel_requested ? 'Annullamento richiesto…' : 'Operazione in corso…') : 'Nessuna attività in corso.'
+    $('progress-label').textContent = task.running ? (task.cancel_requested ? t('Cancellation requested…') : t('Operation in progress…')) : t('No task running.')
     if (!task.running) { $('task-progress').max = 1; $('task-progress').value = 0 }
   }
-  $('cancel-task').textContent = task.cancel_requested ? 'Interruzione richiesta' : 'Interrompi attività'
-  $('task-status').textContent = task.running ? (task.cancel_requested ? 'Interruzione in corso…' : 'Operazione in corso') : (task.status === 'Pronto' || !task.status ? 'Nessuna attività in corso' : task.status)
+  $('cancel-task').textContent = task.cancel_requested ? t('Stop requested') : t('Stop task')
+  $('task-status').textContent = task.running ? (task.cancel_requested ? t('Stopping…') : t('Operation in progress')) : t(task.status === 'Ready' || !task.status ? 'No task running' : task.status)
 }
 function renderFolders() {
   $('folder-choices').replaceChildren()
   for (const [kind, title, hint] of [
-    ['inputs', 'Inputs', 'Cartella con gli ZIP originali da importare.'],
-    ['gallery', 'Gallery', 'Cartella per foto, video, metadati e decisioni di revisione.'],
-    ['exports', 'Exports', 'Cartella in cui salvare gli ZIP annuali.']
+    ['inputs', 'Inputs', t('Folder with the original ZIP files to import.')],
+    ['gallery', 'Gallery', t('Folder for photos, videos, metadata, and review decisions.')],
+    ['exports', 'Exports', t('Folder where yearly ZIP files are saved.')]
   ]) {
     const choice = element('div', 'folder-choice')
     const row = element('div', 'row')
-    const button = element('button', '', folders[kind] ? 'Cambia cartella' : 'Scegli cartella')
+    const button = element('button', '', folders[kind] ? t('Change folder') : t('Choose folder'))
     button.dataset.settings = ''
     button.addEventListener('click', () => run(async () => {
-      const selected = await native.invoke('pick_folder', { kind })
+      const selected = await native.invoke('pick_folder', { kind, title: t('Select the {name} folder', { name: kind[0].toUpperCase() + kind.slice(1) }) })
       if (selected) { folders[kind] = selected; renderFolders() }
     }, true))
-    row.append(element('span', 'path', folders[kind] || 'Nessuna cartella selezionata'), button)
+    row.append(element('span', 'path', folders[kind] || t('No folder selected')), button)
     choice.append(element('h3', '', title), element('p', 'muted', hint), row)
     $('folder-choices').append(choice)
   }
-  $('settings-heading').textContent = state.configured ? 'Cartelle del tuo archivio' : 'Prima di iniziare, scegli tre cartelle'
+  $('settings-heading').textContent = state.configured ? t('Your archive folders') : t('Before you start, choose three folders')
   const changed = state.configured && Object.keys(folders).some(key => folders[key] !== state.folders?.[key])
-  $('settings-summary').textContent = state.configured ? (changed ? 'Modifiche non salvate. Salva per applicare i nuovi percorsi.' : 'Cartelle salvate. Saranno riaperte al prossimo avvio.') : 'Scegli tutte e tre le cartelle per iniziare.'
+  $('settings-summary').textContent = state.configured ? (changed ? t('Unsaved changes. Save to apply the new paths.') : t('Folders saved. They reopen next time.')) : t('Choose all three folders to start.')
   setBusy()
 }
 async function saveSettings() {
-  if (Object.values(folders).some(path => !path)) throw new Error('Scegli tutte e tre le cartelle.')
+  if (Object.values(folders).some(path => !path)) throw new Error(t('Choose all three folders.'))
   await api('/api/settings', folders)
   cleanupSelection.clear()
   cleanupLoaded = false
@@ -505,7 +505,7 @@ async function saveSettings() {
   renderFolders()
   await refreshStorage()
   view('inputs')
-  notify('Cartelle salvate. Puoi iniziare a gestire il tuo archivio.')
+  notify(t('Folders saved. You can start managing your archive.'))
 }
 function notify(message) {
   $('notice').textContent = message
@@ -513,9 +513,9 @@ function notify(message) {
   $('notice-box').hidden = false
 }
 async function saveReport() {
-  const result = await native.invoke('save_report')
+  const result = await native.invoke('save_report', { title: t('Export date conflicts') })
   const path = typeof result === 'string' ? result : result?.path
-  if (path) notify('Rapporto CSV salvato: ' + path)
+  if (path) notify(t('CSV report saved: {path}', { path }))
 }
 async function cancelTask() {
   if (cancelling || !state.task.running || state.task.cancel_requested) return
@@ -543,16 +543,16 @@ function updateCleanupSelection() {
   const size = [...cleanupSelection.values()].reduce((sum, item) => sum + item.size, 0)
   $('cleanup-busy').hidden = !state.task.running
   $('cleanup-selection-hint').textContent = state.task.running
-    ? 'Selezione e cestino bloccati fino al termine dell’attività. Segui l’avanzamento in Attività.'
-    : 'Seleziona tu i file · massimo 500 · dimensione logica indicativa'
-  $('cleanup-selection-count').textContent = count ? `${count} file ${count === 1 ? 'selezionato' : 'selezionati'} · ${bytes(size)}` : 'Nessun file selezionato'
+    ? t('Selection and trash are locked until the task ends. Follow progress in Activity.')
+    : t('You select the files · up to 500 · approximate logical size')
+  $('cleanup-selection-count').textContent = count ? t(count === 1 ? '{count} file selected · {size}' : '{count} files selected · {size}', { count, size: bytes(size) }) : t('No files selected')
   $('cleanup-clear').disabled = !count || busy || state.task.running || !state.configured
   $('cleanup-trash').disabled = !count || count > 500 || busy || state.task.running || !state.configured
 }
 function selectCleanupItem(item, checked) {
-  if (checked && !item.fingerprint) throw new Error('Identità del file non disponibile. Aggiorna i suggerimenti prima di selezionarlo.')
+  if (checked && !item.fingerprint) throw new Error(t('File identity unavailable. Refresh the suggestions before selecting it.'))
   if (checked && !cleanupSelection.has(item.path) && cleanupSelection.size >= 500) {
-    throw new Error('Puoi selezionare al massimo 500 file per operazione. Riduci la selezione o completa prima questo gruppo.')
+    throw new Error(t('You can select up to 500 files per operation. Reduce the selection or finish this group first.'))
   }
   if (checked) cleanupSelection.set(item.path, { path: item.path, fingerprint: item.fingerprint, size: Number(item.size || 0) })
   else cleanupSelection.delete(item.path)
@@ -567,15 +567,15 @@ function renderCleanupItem(item) {
   checkbox.dataset.cleanupPath = item.path
   checkbox.setAttribute('aria-describedby', 'cleanup-selection-hint')
   checkbox.checked = cleanupSelection.has(item.path)
-  checkbox.setAttribute('aria-label', 'Seleziona ' + item.path)
+  checkbox.setAttribute('aria-label', t('Select {path}', { path: item.path }))
   checkbox.addEventListener('change', () => {
     clearError()
     try { selectCleanupItem(item, checkbox.checked) } catch (error) { checkbox.checked = false; showError(error) }
   })
-  label.append(checkbox, element('span', '', 'Seleziona per il cestino'))
+  label.append(checkbox, element('span', '', t('Select for trash')))
   card.append(mediaPreview(item), element('p', 'path', item.path), element('span', 'muted', bytes(item.size)))
   if (item.score !== undefined && item.score !== null) {
-    const label = cleanupMode === 'similar' ? 'Distanza dal riferimento' : 'Dettaglio indicativo'
+    const label = cleanupMode === 'similar' ? t('Distance from reference') : t('Approximate detail')
     card.append(element('p', 'muted', `${label}: ${Number(item.score).toFixed(1)}`))
   }
   card.append(label)
@@ -583,7 +583,7 @@ function renderCleanupItem(item) {
 }
 function selectCleanupGroup(group) {
   const additions = group.items.filter(item => !cleanupSelection.has(item.path))
-  if (cleanupSelection.size + additions.length > 500) throw new Error('Il gruppo supera il limite di 500 file selezionati. Seleziona i file singolarmente o svuota la selezione.')
+  if (cleanupSelection.size + additions.length > 500) throw new Error(t('This group exceeds the 500-file selection limit. Select files one by one or clear the selection.'))
   for (const item of group.items) selectCleanupItem(item, true)
   $('cleanup-items').querySelectorAll('input[data-cleanup-path]').forEach(input => { input.checked = cleanupSelection.has(input.dataset.cleanupPath) })
 }
@@ -591,10 +591,10 @@ function renderCleanupGroup(group, index) {
   const section = element('article', 'cleanup-group')
   const heading = element('div', 'cleanup-group-heading')
   const text = document.createElement('div')
-  const labels = { large: 'File grande', bursts: 'Scatti ravvicinati', similar: 'Foto visivamente vicine', quality: 'Dettaglio da verificare' }
-  const reasons = { large: 'Supera la dimensione minima', burst: 'Scatti entro l’intervallo scelto', similar: 'Aspetto simile al riferimento', quality: 'Dettaglio stimato sotto la soglia' }
-  text.append(element('h3', '', `${labels[cleanupMode]} · ${index + 1 + (cleanupPage - 1) * 24}`), element('p', 'muted', `${reasons[group.reason] || 'Suggerimento da verificare'} · ${group.items.length} file · ${bytes(group.size || 0)}`))
-  heading.append(text, actionButton('Seleziona gruppo', async () => selectCleanupGroup(group)))
+  const labels = { large: t('Large file'), bursts: t('Nearby shots'), similar: t('Visually close photos'), quality: t('Detail to check') }
+  const reasons = { large: t('Above the minimum size'), burst: t('Shots within the chosen gap'), similar: t('Looks like the reference'), quality: t('Estimated detail below the threshold') }
+  text.append(element('h3', '', `${labels[cleanupMode]} · ${index + 1 + (cleanupPage - 1) * 24}`), element('p', 'muted', `${reasons[group.reason] || t('Suggestion to check')} · ${t('{count} files', { count: group.items.length })} · ${bytes(group.size || 0)}`))
+  heading.append(text, actionButton(t('Select group'), async () => selectCleanupGroup(group)))
   const items = element('div', 'gallery-grid')
   items.append(...group.items.map(renderCleanupItem))
   section.append(heading, items)
@@ -602,7 +602,7 @@ function renderCleanupGroup(group, index) {
 }
 function renderCleanupSummary(summary) {
   $('cleanup-summary').replaceChildren()
-  for (const [key, label] of [['eligible', 'Candidati'], ['analyzed', 'Analizzati'], ['pending', 'Da analizzare'], ['unsupported', 'Non supportati'], ['kept_excluded', 'Protetti da Tieni'], ['groups', 'Gruppi']]) {
+  for (const [key, label] of [['eligible', t('Candidates')], ['analyzed', t('Analyzed')], ['pending', t('To analyze')], ['unsupported', t('Unsupported')], ['kept_excluded', t('Protected by Keep')], ['groups', t('Groups')]]) {
     const item = document.createElement('span')
     item.append(element('strong', '', String(summary[key] || 0)), document.createTextNode(' ' + label))
     $('cleanup-summary').append(item)
@@ -630,7 +630,7 @@ async function loadCleanup(target = 1, refresh = false) {
     $('cleanup-items').append(...result.items.map(renderCleanupGroup))
     if (!result.items.length) {
       const requiresAnalysis = ['similar', 'quality'].includes(cleanupMode) && result.summary.pending > 0
-      const message = requiresAnalysis ? 'Analizza le foto per completare i suggerimenti. Alcuni file attendono ancora l’analisi locale.' : result.summary.eligible === 0 ? 'Nessun file idoneo da proporre. I file protetti con Tieni restano esclusi.' : 'Nessun suggerimento con questi filtri. Prova una soglia diversa.'
+      const message = requiresAnalysis ? t('Analyze photos to complete the suggestions. Some files are still waiting for local analysis.') : result.summary.eligible === 0 ? t('No eligible files. Files marked Keep are left out.') : t('No suggestions with these filters. Try another threshold.')
       $('cleanup-items').append(element('div', 'card empty', message))
     }
     $('cleanup-pager').hidden = cleanupPages <= 1
@@ -654,11 +654,11 @@ function cleanupTab(mode) {
   run(() => loadCleanup(1), true)
 }
 async function cleanupTrash() {
-  if (!cleanupSelection.size) throw new Error('Seleziona almeno un file.')
-  if (cleanupSelection.size > 500) throw new Error('Puoi spostare al massimo 500 file per operazione.')
+  if (!cleanupSelection.size) throw new Error(t('Select at least one file.'))
+  if (cleanupSelection.size > 500) throw new Error(t('You can move up to 500 files per operation.'))
   const items = [...cleanupSelection.values()].map(({ path, fingerprint }) => ({ path, fingerprint }))
   const result = await api('/api/cleanup/trash', { items })
-  if (!result.started) throw new Error('Il task di pulizia non è stato avviato.')
+  if (!result.started) throw new Error(t('The cleanup task did not start.'))
   cleanupTask = { kind: 'trash' }
   $('cleanup-return').hidden = false
   $('cleanup-task-result').hidden = true
@@ -674,14 +674,14 @@ function showCleanupOutcome(result) {
     root.replaceChildren()
     root.hidden = false
     const card = element('div', 'cleanup-outcome' + (failed.length || result.cancelled ? ' has-failures' : ''))
-    card.append(element('strong', '', `${moved.length} file ${moved.length === 1 ? 'spostato' : 'spostati'} nel cestino${failed.length ? ` · ${failed.length} non ${failed.length === 1 ? 'spostato' : 'spostati'}` : ''}`))
-    if (result.cancelled) card.append(element('p', '', 'Operazione interrotta. I file già spostati restano nel cestino; gli altri rimangono nella gallery.'))
+    card.append(element('strong', '', t(moved.length === 1 ? '{count} file moved to trash' : '{count} files moved to trash', { count: moved.length }) + (failed.length ? ` · ${t('{count} not moved', { count: failed.length })}` : '')))
+    if (result.cancelled) card.append(element('p', '', t('Operation stopped. Files already moved stay in the trash; the others remain in the gallery.')))
     if (failed.length) {
       const list = document.createElement('ul')
-      for (const item of failed) list.append(element('li', '', `${item.path}: ${item.error}`))
+      for (const item of failed) list.append(element('li', '', `${item.path}: ${t(item.error)}`))
       card.append(list)
     }
-    card.append(element('p', 'muted', 'I file nel cestino possono essere ripristinati dalla Gallery. Nessuna eliminazione definitiva.'))
+    card.append(element('p', 'muted', t('Trashed files can be restored from the Gallery. Nothing is permanently deleted.')))
     root.append(card)
   }
   updateCleanupSelection()
@@ -692,11 +692,11 @@ async function completeCleanupTask() {
   if (completed?.kind === 'trash') {
     if (state.task.result) showCleanupOutcome(state.task.result)
     else {
-      showError(new Error('Task terminato senza un riepilogo disponibile. Consulta il log e aggiorna i suggerimenti prima di riprovare.'))
+      showError(new Error(t('The task ended without a summary. Check the log and refresh the suggestions before retrying.')))
       cleanupSelection.clear()
     }
   } else if (completed?.kind === 'analyze') {
-    notify(`Analisi: ${state.task.status}. Torna alla pulizia per controllare i suggerimenti; consulta il log per eventuali file non analizzati.`)
+    notify(t('Analysis: {status}. Go back to cleanup to check the suggestions; see the log for files that were not analyzed.', { status: t(state.task.status) }))
   }
   cleanupLoaded = false
   await loadCleanup(cleanupPage, true)

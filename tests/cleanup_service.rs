@@ -78,7 +78,7 @@ impl Fixture {
     fn wait_success(&self) -> Result<Value> {
         self.engine.tasks.wait();
         let status = self.engine.tasks.status();
-        assert_eq!(status.status, "Completato", "{:?}", status.log);
+        assert_eq!(status.status, "Completed", "{:?}", status.log);
         let serialized = serde_json::to_value(status)?;
         serialized
             .get("result")
@@ -321,7 +321,7 @@ fn analysis_task_reports_native_image_progress_and_persistent_cache_hits() -> Re
     reopened.request("POST", "/api/tasks", json!({"action":"analyze"}))?;
     reopened.tasks.wait();
     let status = serde_json::to_value(reopened.tasks.status())?;
-    assert_eq!(status["status"], "Completato");
+    assert_eq!(status["status"], "Completed");
     assert_eq!(status["result"]["cache_hits"], 3);
     Ok(())
 }

@@ -28,13 +28,10 @@ async fn api_request(
 }
 
 #[tauri::command]
-async fn pick_folder(kind: String) -> Result<Option<String>, String> {
-    let title = match kind.as_str() {
-        "inputs" => "Seleziona cartella ZIP inputs",
-        "gallery" => "Seleziona cartella gallery",
-        "exports" => "Seleziona cartella exports",
-        _ => return Err("Unknown folder type".into()),
-    };
+async fn pick_folder(kind: String, title: String) -> Result<Option<String>, String> {
+    if !["inputs", "gallery", "exports"].contains(&kind.as_str()) {
+        return Err("Unknown folder type".into());
+    }
     Ok(rfd::AsyncFileDialog::new()
         .set_title(title)
         .pick_folder()
@@ -63,12 +60,15 @@ async fn media_source(
 }
 
 #[tauri::command]
-async fn save_report(engine: State<'_, Arc<Engine>>) -> Result<Option<String>, String> {
+async fn save_report(
+    engine: State<'_, Arc<Engine>>,
+    title: String,
+) -> Result<Option<String>, String> {
     if engine.tasks.running() {
-        return Err("Attendere la fine del task.".into());
+        return Err("Wait for the current task to finish.".into());
     }
     let destination = rfd::AsyncFileDialog::new()
-        .set_title("Esporta conflitti date")
+        .set_title(title)
         .add_filter("CSV", &["csv"])
         .set_file_name("date-conflicts.csv")
         .save_file()
