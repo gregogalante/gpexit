@@ -22,18 +22,11 @@ struct Fixture {
 impl Fixture {
     fn new() -> Result<Self> {
         let root = tempfile::tempdir()?;
-        let folders = Folders {
-            inputs: root.path().join("inputs"),
-            gallery: root.path().join("gallery"),
-            exports: root.path().join("exports"),
-        };
-        for path in [&folders.inputs, &folders.gallery, &folders.exports] {
-            fs::create_dir(path)?;
-        }
+        let folders = Folders::open(root.path())?;
         let cache = root.path().join("cache");
         Ok(Self {
             _root: root,
-            folders: folders.validate()?,
+            folders,
             cache,
         })
     }
@@ -141,9 +134,6 @@ fn similar_images_group_by_perceptual_hash_and_flat_images_are_excluded() -> Res
     assert!(members
         .iter()
         .all(|member| !member["path"].as_str().unwrap().contains("flat-")));
-    for member in members {
-        assert!(member["score"].as_f64().unwrap() <= 3.0);
-    }
     Ok(())
 }
 
@@ -191,7 +181,7 @@ fn all_cleanup_views_exclude_kept_media_and_include_current_fingerprints() -> Re
     let analysis = fixture.analyze()?;
     assert_eq!(analysis["eligible"], 1);
     assert_eq!(analysis["kept_excluded"], 1);
-    for mode in ["large", "bursts", "similar", "quality"] {
+    for mode in ["large", "doubles", "similar", "quality"] {
         let results = fixture.results(mode)?;
         assert_eq!(results.summary["eligible"], 1, "{mode}");
         assert_eq!(results.summary["kept_excluded"], 1, "{mode}");
@@ -227,53 +217,101 @@ fn large_files_include_videos_in_descending_size_and_respect_threshold() -> Resu
     Ok(())
 }
 
+/// Another subject, visually far from `checker`.
+fn stripes() -> GrayImage {
+    GrayImage::from_fn(256, 256, |x, _| {
+        Luma([if x / 64 % 2 == 0 { 220 } else { 30 }])
+    })
+}
+
+fn paths(group: &Value) -> Vec<&str> {
+    let items = group["items"].as_array().unwrap();
+    items
+        .iter()
+        .map(|item| item["path"].as_str().unwrap())
+        .collect()
+}
+
 #[test]
-fn burst_groups_are_bounded_by_count_and_time_span() -> Result<()> {
+fn doubles_need_both_a_close_time_and_a_close_look() -> Result<()> {
     let fixture = Fixture::new()?;
-    for second in 0..14 {
-        fixture.raw(&format!("IMG_20200101_1200{second:02}.jpg"), b"photo")?;
+    let first = fixture.image("IMG_20200101_120000.png", &checker())?;
+    // Another subject between two shots of the same scene does not split them.
+    fixture.image("IMG_20200101_120001.png", &stripes())?;
+    let second = fixture.image("IMG_20200101_120002.png", &checker())?;
+    fixture.image("IMG_20200101_120900.png", &checker())?;
+    fixture.analyze()?;
+    let results = fixture.results("doubles")?;
+    assert_eq!(results.items.len(), 1);
+    assert_eq!(paths(&results.items[0]), [first, second]);
+    let similar = fixture.results("similar")?;
+    assert_eq!(similar.items.len(), 1);
+    assert_eq!(paths(&similar.items[0]).len(), 3);
+    Ok(())
+}
+
+#[test]
+fn the_sharpest_photo_is_recommended_then_the_largest_file() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let sharp = checker();
+    fixture.image(
+        "IMG_20200101_120000.png",
+        &image::imageops::blur(&sharp, 6.0),
+    )?;
+    fixture.image("IMG_20200101_120001.png", &sharp)?;
+    let largest = fixture.image("IMG_20200101_120002.bmp", &sharp)?;
+    fixture.analyze()?;
+    for mode in ["doubles", "similar"] {
+        let results = fixture.results(mode)?;
+        assert_eq!(results.items.len(), 1, "{mode}");
+        let group = &results.items[0];
+        assert_eq!(paths(group)[0], largest, "{mode}");
+        assert_eq!(group["items"][0]["recommended"], true);
+        assert!(group["items"][1]["recommended"].is_null());
+        let freed = group["size"].as_u64().unwrap() - group["items"][0]["size"].as_u64().unwrap();
+        assert_eq!(group["reclaimable"], freed);
+        assert_eq!(results.summary["reclaimable"], freed);
     }
-    let results = fixture.results("bursts")?;
-    assert_eq!(results.items.len(), 2);
-    assert_eq!(results.items[0]["items"].as_array().unwrap().len(), 12);
-    assert_eq!(results.items[1]["items"].as_array().unwrap().len(), 2);
-    let second_fixture = Fixture::new()?;
-    for second in [0, 10, 20, 30, 40, 50] {
-        second_fixture.raw(&format!("IMG_20200101_1200{second:02}.jpg"), b"photo")?;
+    Ok(())
+}
+
+#[test]
+fn doubles_groups_are_bounded() -> Result<()> {
+    let fixture = Fixture::new()?;
+    for second in 0..26 {
+        fixture.image(&format!("IMG_20200101_1200{second:02}.png"), &checker())?;
     }
-    for second in [0, 10, 20] {
-        second_fixture.raw(&format!("IMG_20200101_1201{second:02}.jpg"), b"photo")?;
-    }
-    let results = cleanup::results(&second_fixture.folders, "bursts", 0, 10, 3, 100.0)?;
-    assert_eq!(results.items.len(), 2);
-    assert_eq!(results.items[0]["items"].as_array().unwrap().len(), 7);
-    assert_eq!(results.items[1]["items"].as_array().unwrap().len(), 2);
+    fixture.analyze()?;
+    let results = fixture.results("doubles")?;
+    let sizes: Vec<_> = results.items.iter().map(|g| paths(g).len()).collect();
+    assert_eq!(sizes, [24, 2]);
     Ok(())
 }
 
 #[test]
 fn burst_timestamps_reject_invalid_names_and_do_not_mix_local_and_utc_sources() -> Result<()> {
     let fixture = Fixture::new()?;
-    fixture.raw("IMG_20200101_120000.jpg", b"camera local")?;
-    fixture.raw("IMG_20200101_256199.jpg", b"invalid time")?;
-    fixture.raw("IMG_20200230_120001.jpg", b"invalid calendar date")?;
-    fixture.raw("unrelated.jpg", b"no timestamp")?;
+    fixture.image("IMG_20200101_120000.png", &checker())?;
+    fixture.image("IMG_20200101_256199.png", &checker())?;
+    fixture.image("IMG_20200230_120001.png", &checker())?;
+    fixture.image("unrelated.png", &checker())?;
     for (name, timestamp) in [
-        ("google-one.jpg", "1577880001"),
-        ("google-two.jpg", "1577880002"),
+        ("google-one.png", "1577880001"),
+        ("google-two.png", "1577880002"),
     ] {
-        let relative = fixture.raw(name, b"Google UTC")?;
+        let relative = fixture.image(name, &checker())?;
         fs::write(
             files::sidecar(&fixture.folders.gallery.join(relative)),
             serde_json::to_vec(&json!({"photoTakenTime":{"timestamp":timestamp}}))?,
         )?;
     }
-    let relative = fixture.raw("invalid-google.jpg", b"bad metadata")?;
+    let relative = fixture.image("invalid-google.png", &checker())?;
     fs::write(
         files::sidecar(&fixture.folders.gallery.join(relative)),
         br#"{"photoTakenTime":{"timestamp":"NaN"}}"#,
     )?;
-    let result = fixture.results("bursts")?;
+    fixture.analyze()?;
+    let result = fixture.results("doubles")?;
     assert_eq!(result.items.len(), 1);
     let members = result.items[0]["items"].as_array().unwrap();
     assert_eq!(members.len(), 2);
@@ -323,7 +361,7 @@ fn cancellation_preserves_completed_rows_and_resume_reuses_them() -> Result<()> 
 fn invalid_cleanup_parameters_are_rejected() -> Result<()> {
     let fixture = Fixture::new()?;
     assert!(cleanup::results(&fixture.folders, "unknown", 0, 1, 1, 1.0).is_err());
-    assert!(cleanup::results(&fixture.folders, "similar", 0, 1, 11, 1.0).is_err());
+    assert!(cleanup::results(&fixture.folders, "similar", 0, 1, 13, 1.0).is_err());
     assert!(cleanup::results(&fixture.folders, "quality", 0, 1, 1, f64::NAN).is_err());
     assert!(cleanup::results(&fixture.folders, "quality", 0, 1, 1, -1.0).is_err());
     Ok(())
@@ -332,16 +370,17 @@ fn invalid_cleanup_parameters_are_rejected() -> Result<()> {
 #[test]
 fn burst_calendar_respects_portable_manual_date_corrections() -> Result<()> {
     let fixture = Fixture::new()?;
-    let one = fixture.raw("IMG_20200101_120000.jpg", b"one")?;
-    let two = fixture.raw("IMG_20200101_120003.jpg", b"two")?;
-    fixture.raw("IMG_20210101_120002.jpg", b"three")?;
+    let one = fixture.image("IMG_20200101_120000.png", &checker())?;
+    let two = fixture.image("IMG_20200101_120003.png", &checker())?;
+    fixture.image("IMG_20210101_120002.png", &checker())?;
     for relative in [one, two] {
         fs::write(
             files::sidecar(&fixture.folders.gallery.join(relative)),
             serde_json::to_vec(&json!({"gpexitDate":"2021-01-01"}))?,
         )?;
     }
-    let result = fixture.results("bursts")?;
+    fixture.analyze()?;
+    let result = fixture.results("doubles")?;
     assert_eq!(result.items.len(), 1);
     assert_eq!(result.items[0]["items"].as_array().unwrap().len(), 3);
     Ok(())

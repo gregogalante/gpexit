@@ -18,14 +18,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Result<Self> {
         let root = tempfile::tempdir()?;
-        let folders = Folders {
-            inputs: root.path().join("inputs"),
-            gallery: root.path().join("gallery"),
-            exports: root.path().join("exports"),
-        };
-        for path in [&folders.inputs, &folders.gallery, &folders.exports] {
-            fs::create_dir(path)?;
-        }
+        let folders = Folders::open(root.path())?;
         let relative = "2014/12/photos/IMG_20140607_154612.jpg".to_string();
         let media = folders.gallery.join(&relative);
         fs::create_dir_all(media.parent().unwrap())?;
@@ -304,22 +297,22 @@ fn gallery_paths_reject_traversal_and_trash_tampering() -> Result<()> {
 fn media_and_storage_skip_symbolic_links() -> Result<()> {
     use std::os::unix::fs::symlink;
     let fixture = Fixture::new()?;
-    let outside = fixture.folders.inputs.join("outside.jpg");
+    let outside = fixture.folders.root.join("outside.jpg");
     fs::write(&outside, b"outside")?;
     symlink(&outside, fixture.folders.gallery.join("link.jpg"))?;
     symlink(
-        &fixture.folders.inputs,
+        &fixture.folders.root,
         fixture.folders.gallery.join("linked-inputs"),
     )?;
     assert!(files::media_path(&fixture.folders.gallery, "link.jpg").is_err());
     assert!(files::media_path(&fixture.folders.gallery, "linked-inputs/outside.jpg").is_err());
     assert_eq!(files::media_files(&fixture.folders.gallery)?.len(), 1);
     let stats = gallery::storage_stats(&fixture.folders)?;
-    assert_eq!(stats["inputs"]["bytes"], 7);
+    assert_eq!(stats["archive"]["files"], 0);
     assert_eq!(stats["gallery"]["files"], 2);
-    assert_eq!(stats["exports"]["files"], 0);
+    assert_eq!(stats["previous"]["files"], 0);
     assert!(stats["disk"]["free"].as_u64().unwrap() <= stats["disk"]["total"].as_u64().unwrap());
-    symlink(&fixture.folders.inputs, fixture.folders.trash())?;
+    symlink(&fixture.folders.root, fixture.folders.trash())?;
     assert!(gallery::trash_file(&fixture.folders, &fixture.relative).is_err());
     assert!(fixture.media().exists());
     Ok(())

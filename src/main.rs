@@ -28,15 +28,25 @@ async fn api_request(
 }
 
 #[tauri::command]
-async fn pick_folder(kind: String, title: String) -> Result<Option<String>, String> {
-    if !["inputs", "gallery", "exports"].contains(&kind.as_str()) {
-        return Err("Unknown folder type".into());
-    }
-    Ok(rfd::AsyncFileDialog::new()
+async fn pick_folder(title: String) -> Option<String> {
+    rfd::AsyncFileDialog::new()
         .set_title(title)
         .pick_folder()
         .await
-        .map(|file| file.path().to_string_lossy().into_owned()))
+        .map(|file| file.path().to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+async fn pick_archives(title: String) -> Vec<String> {
+    rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .add_filter("ZIP", &["zip"])
+        .pick_files()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|file| file.path().to_string_lossy().into_owned())
+        .collect()
 }
 
 #[tauri::command]
@@ -106,6 +116,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             api_request,
             pick_folder,
+            pick_archives,
             media_source,
             save_report
         ])

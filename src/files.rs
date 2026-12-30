@@ -4,13 +4,26 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     fs::File,
-    io::Read,
+    io::{self, Read},
     path::{Component, Path, PathBuf},
     sync::LazyLock,
 };
+use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
+/// File manager droppings. macOS also stores extended attributes in `._name` companions on exFAT
+/// and network volumes.
+pub fn is_system_file(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        let name = name.to_string_lossy();
+        name.starts_with("._") || matches!(&*name, ".DS_Store" | "Thumbs.db" | "desktop.ini")
+    })
+}
+
 pub fn media_kind(name: &str) -> Option<&'static str> {
+    if is_system_file(Path::new(name)) {
+        return None;
+    }
     let extension = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
     match extension.as_str() {
         "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "heif" | "avif" | "bmp" | "tif"
@@ -123,6 +136,33 @@ pub fn destination_for(folder: &Path, name: &str, checksum: &str) -> Result<Path
         }
     }
     Ok(destination)
+}
+
+/// Hands the content to the drive. `File::sync_data` also empties the drive cache on macOS, which
+/// costs about 150 ms per file on mechanical disks.
+pub fn flush_to_disk(file: &File) -> io::Result<()> {
+    #[cfg(unix)]
+    return Ok(rustix::fs::fsync(file)?);
+    #[cfg(not(unix))]
+    file.sync_data()
+}
+
+/// Persists without overwriting. exFAT has neither exclusive renames nor hard links: there the
+/// check comes first, which is safe because the gallery lock leaves a single writer. Reserving the
+/// name with an empty file would leave it behind when the disk is unplugged.
+pub fn persist_new(temporary: NamedTempFile, destination: &Path) -> io::Result<()> {
+    match temporary.persist_noclobber(destination) {
+        Ok(_) => Ok(()),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Err(error.error),
+        Err(error) => match destination.symlink_metadata() {
+            Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+            Err(missing) if missing.kind() == io::ErrorKind::NotFound => {
+                error.file.persist(destination)?;
+                Ok(())
+            }
+            Err(unknown) => Err(unknown),
+        },
+    }
 }
 
 pub fn move_existing(path: &Path, folder: &Path, checksum: &str) -> Result<PathBuf> {

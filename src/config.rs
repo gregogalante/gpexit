@@ -5,36 +5,42 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+/// The archive folder holds the yearly ZIPs; the gallery inside it is their working copy.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Folders {
-    pub inputs: PathBuf,
+    pub root: PathBuf,
     pub gallery: PathBuf,
-    pub exports: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct Saved {
+    root: Option<PathBuf>,
+    /// Written instead of `root` by versions that let the user pick three folders.
+    gallery: Option<PathBuf>,
+    exports: Option<PathBuf>,
 }
 
 impl Folders {
-    pub fn validate(&self) -> Result<Self> {
-        let canonical = |p: &Path| -> Result<PathBuf> {
-            if !p.is_dir() {
-                bail!("Directory not found: {}", p.display());
-            }
-            p.canonicalize()
-                .with_context(|| format!("Cannot access {}", p.display()))
-        };
-        let value = Self {
-            inputs: canonical(&self.inputs)?,
-            gallery: canonical(&self.gallery)?,
-            exports: canonical(&self.exports)?,
-        };
-        let paths = [&value.inputs, &value.gallery, &value.exports];
-        for (i, a) in paths.iter().enumerate() {
-            for b in paths.iter().skip(i + 1) {
-                if a.starts_with(b) || b.starts_with(a) {
-                    bail!("Select three separate directories; directories cannot contain one another.");
-                }
-            }
+    fn at(root: PathBuf) -> Self {
+        let gallery = root.join("Gallery");
+        Self { root, gallery }
+    }
+
+    /// Uses `root` as the archive, creating its gallery when missing.
+    pub fn open(root: &Path) -> Result<Self> {
+        if !root.is_dir() {
+            bail!("Directory not found: {}", root.display());
         }
-        Ok(value)
+        let folders = Self::at(
+            root.canonicalize()
+                .with_context(|| format!("Cannot access {}", root.display()))?,
+        );
+        fs::create_dir_all(&folders.gallery)
+            .with_context(|| format!("Cannot create {}", folders.gallery.display()))?;
+        if folders.gallery.is_symlink() {
+            bail!("The Gallery folder cannot be a link.");
+        }
+        Ok(folders)
     }
 
     pub fn trash(&self) -> PathBuf {
@@ -46,15 +52,23 @@ pub fn load(path: &Path) -> Result<Option<Folders>> {
     if !path.exists() {
         return Ok(None);
     }
-    Ok(Some(serde_json::from_slice(&fs::read(path)?)?))
+    let read = || -> Result<Saved> { Ok(serde_json::from_slice(&fs::read(path)?)?) };
+    let saved = read().context("Cannot read settings")?;
+    let root = saved.root.or_else(|| {
+        let exports = saved.exports?;
+        (saved.gallery? == exports.join("Gallery")).then_some(exports)
+    });
+    match root {
+        Some(root) => Ok(Some(Folders::at(root))),
+        None => bail!("GPExit now works with one archive folder. Choose the folder that holds your yearly ZIP files. Your previous folders are not changed."),
+    }
 }
 
 pub fn save(path: &Path, folders: &Folders) -> Result<()> {
-    let folders = folders.validate()?;
     let parent = path.parent().context("Invalid settings path")?;
     fs::create_dir_all(parent)?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    serde_json::to_writer_pretty(&mut temporary, &folders)?;
+    serde_json::to_writer_pretty(&mut temporary, &serde_json::json!({"root": folders.root}))?;
     temporary.as_file().sync_all()?;
     temporary.persist(path).map_err(|e| e.error)?;
     Ok(())
@@ -63,23 +77,42 @@ pub fn save(path: &Path, folders: &Folders) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
     #[test]
-    fn persists_paths_and_rejects_nested_roots() -> Result<()> {
+    fn archive_folder_holds_its_gallery_and_keeps_existing_files() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let folders = Folders {
-            inputs: root.path().join("inputs"),
-            gallery: root.path().join("gallery"),
-            exports: root.path().join("exports"),
-        };
-        for p in [&folders.inputs, &folders.gallery, &folders.exports] {
-            fs::create_dir(p)?;
-        }
+        fs::write(root.path().join("2020.zip"), b"zip")?;
+        let folders = Folders::open(root.path())?;
+        assert_eq!(folders.root, root.path().canonicalize()?);
+        assert!(folders.gallery.is_dir());
+        assert_eq!(Folders::open(root.path())?, folders);
+        assert_eq!(fs::read(root.path().join("2020.zip"))?, b"zip");
+        assert!(Folders::open(&root.path().join("missing")).is_err());
+        assert!(!root.path().join("missing").exists());
         let path = root.path().join("settings/folders.json");
         save(&path, &folders)?;
-        assert_eq!(load(&path)?.unwrap(), folders.validate()?);
-        let mut bad = folders.clone();
-        bad.exports = bad.gallery.clone();
-        assert!(bad.validate().is_err());
+        assert_eq!(load(&path)?, Some(folders));
+        Ok(())
+    }
+
+    #[test]
+    fn earlier_settings_are_kept_only_when_they_describe_one_archive() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("folders.json");
+        let archive = root.path().join("archive");
+        let write = |exports: &Path| {
+            let saved =
+                json!({"inputs": exports, "gallery": archive.join("Gallery"), "exports": exports});
+            fs::write(&path, saved.to_string())
+        };
+        write(&archive)?;
+        assert_eq!(load(&path)?.unwrap().root, archive);
+        write(&archive.join("Exports"))?;
+        assert!(load(&path)
+            .unwrap_err()
+            .to_string()
+            .contains("one archive folder"));
         Ok(())
     }
 }

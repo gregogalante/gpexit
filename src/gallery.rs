@@ -40,7 +40,7 @@ fn valid_checksum(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut temporary =
         tempfile::NamedTempFile::new_in(path.parent().context("Invalid metadata path")?)?;
     temporary.write_all(bytes)?;
@@ -258,17 +258,16 @@ fn file_identity(path: &Path) -> Result<(i64, i64)> {
     Ok((metadata.len().try_into()?, modified.try_into()?))
 }
 
-fn kept_files(gallery: &Path) -> Result<HashMap<String, (i64, i64)>> {
+/// Size of each kept file. Its modification time does not count: opening a year again from its ZIP
+/// writes the same files anew.
+fn kept_files(gallery: &Path) -> Result<HashMap<String, i64>> {
     if !gallery.join(".gpexit-dates.sqlite3").exists() {
         return Ok(HashMap::new());
     }
     let connection = connection(gallery)?;
-    let mut statement = connection.prepare("SELECT path, size, modified FROM kept")?;
+    let mut statement = connection.prepare("SELECT path, size FROM kept")?;
     let rows = statement.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            (row.get::<_, i64>(1)?, row.get::<_, i64>(2)?),
-        ))
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
     })?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
@@ -278,10 +277,10 @@ pub fn list_gallery(folders: &Folders) -> Result<Vec<Value>> {
     let mut result = Vec::new();
     for path in files::media_files(&folders.gallery)? {
         let relative_path = relative(&folders.gallery, &path)?;
-        let identity = file_identity(&path)?;
+        let (size, _) = file_identity(&path)?;
         let (year, month) = dates::archive_date_parts(&relative_path);
         result.push(json!({"path": relative_path, "kind": files::media_kind(&path.to_string_lossy()),
-                           "size": identity.0, "kept": kept.get(&relative_path) == Some(&identity), "year": year, "month": month}));
+                           "size": size, "kept": kept.get(&relative_path) == Some(&size), "year": year, "month": month}));
     }
     Ok(result)
 }
@@ -481,7 +480,7 @@ fn folder_usage(folder: &Path, exclude_trash: bool) -> Result<Value> {
         return Ok(json!({"bytes": 0, "files": 0}));
     }
     let mut bytes = 0_u64;
-    let mut files = 0_u64;
+    let mut count = 0_u64;
     for entry in WalkDir::new(folder)
         .follow_links(false)
         .into_iter()
@@ -501,11 +500,11 @@ fn folder_usage(folder: &Path, exclude_trash: bool) -> Result<Value> {
             }
             Err(error) => return Err(error.into()),
         };
-        if entry.file_type().is_file() {
+        if entry.file_type().is_file() && !files::is_system_file(entry.path()) {
             match entry.metadata() {
                 Ok(metadata) => {
                     bytes += metadata.len();
-                    files += 1;
+                    count += 1;
                 }
                 Err(error)
                     if error
@@ -518,13 +517,46 @@ fn folder_usage(folder: &Path, exclude_trash: bool) -> Result<Value> {
             }
         }
     }
-    Ok(json!({"bytes": bytes, "files": files}))
+    Ok(json!({"bytes": bytes, "files": count}))
 }
 
+/// Name of the external volume holding `path`; none on the system disk.
+fn external_volume(path: &Path) -> Option<String> {
+    let parts: Vec<_> = path
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    let names: Vec<_> = parts.iter().map(String::as_str).collect();
+    match names.as_slice() {
+        ["/", "Volumes", name, ..] | ["/", "mnt", name, ..] => Some((*name).to_owned()),
+        ["/", "run", "media", _, name, ..] | ["/", "media", _, name, ..] => {
+            Some((*name).to_owned())
+        }
+        [prefix, ..] if cfg!(windows) => {
+            let drive = prefix.trim_start_matches(r"\\?\");
+            (!drive.eq_ignore_ascii_case("C:")).then(|| drive.to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// Space used by the archive and by GPExit on the disk holding it.
 pub fn storage_stats(folders: &Folders) -> Result<Value> {
-    Ok(
-        json!({"inputs": folder_usage(&folders.inputs, false)?, "gallery": folder_usage(&folders.gallery, true)?,
-              "exports": folder_usage(&folders.exports, false)?, "trash": folder_usage(&folders.trash(), false)?,
-              "disk": {"free": fs2::available_space(&folders.gallery)?, "total": fs2::total_space(&folders.gallery)?}}),
-    )
+    let archive = crate::library::overview(folders)?;
+    let volumes = archive["volumes"].as_array().cloned().unwrap_or_default();
+    let bytes: u64 = volumes.iter().filter_map(|zip| zip["size"].as_u64()).sum();
+    let mut stats = json!({
+        "archive": {"bytes": bytes, "files": volumes.len()},
+        "gallery": folder_usage(&folders.gallery, true)?,
+        "previous": {"bytes": archive["previous"]["bytes"], "files": archive["previous"]["updates"]},
+        "trash": folder_usage(&folders.trash(), false)?,
+    });
+    stats["pending"] = json!(crate::library::pending(folders)?);
+    let gpexit: u64 = ["archive", "gallery", "previous", "trash"]
+        .iter()
+        .filter_map(|key| stats[key]["bytes"].as_u64())
+        .sum();
+    stats["disk"] = json!({"name": external_volume(&folders.root), "gpexit": gpexit,
+        "free": fs2::available_space(&folders.root)?, "total": fs2::total_space(&folders.root)?});
+    Ok(stats)
 }

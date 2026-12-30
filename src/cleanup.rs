@@ -20,10 +20,49 @@ const MIN_TEXTURE: f64 = 25.0;
 const BUCKET_LIMIT: usize = 128;
 const CANDIDATE_LIMIT: usize = 1024;
 const SIMILAR_GROUP_LIMIT: usize = 24;
+/// Highest number of differing hash bits, out of 64, that still counts as visually close.
+pub const MAX_DISTANCE: u32 = 12;
+/// Sharpness differences below this share are noise: size decides which photo to recommend.
+const COMPARABLE_SHARPNESS: f64 = 0.9;
 
 pub struct CleanupResults {
     pub items: Vec<Value>,
     pub summary: Value,
+}
+
+impl CleanupResults {
+    /// Leaves out groups whose photos were all just marked Keep. Returns false when the photos are
+    /// not exactly whole groups of this view, so that it has to be computed again.
+    pub fn forget(&mut self, kept: &HashSet<&str>) -> bool {
+        let count = |group: &Value| {
+            let items = group["items"].as_array().map_or(&[][..], Vec::as_slice);
+            let known = |item: &&Value| item["path"].as_str().is_some_and(|p| kept.contains(p));
+            (items.iter().filter(known).count(), items.len())
+        };
+        let mut found = 0;
+        self.items.retain(|group| match count(group) {
+            (matching, total) if matching == total => {
+                found += total;
+                false
+            }
+            _ => true,
+        });
+        for (key, change) in [("eligible", -1), ("kept_excluded", 1)] {
+            let value = self.summary[key].as_i64().unwrap_or(0);
+            self.summary[key] = json!(value + change * found as i64);
+        }
+        count_groups(&mut self.summary, &self.items);
+        found == kept.len()
+    }
+}
+
+fn count_groups(summary: &mut Value, groups: &[Value]) {
+    summary["groups"] = json!(groups.len());
+    summary["reclaimable"] = groups
+        .iter()
+        .filter_map(|group| group["reclaimable"].as_u64())
+        .sum::<u64>()
+        .into();
 }
 
 #[derive(Clone)]
@@ -39,7 +78,6 @@ struct Media {
 #[derive(Clone)]
 struct Analysis {
     size: u64,
-    modified: i64,
     version: i64,
     hash: Option<u64>,
     sharpness: Option<f64>,
@@ -120,29 +158,28 @@ fn load_analysis(folders: &Folders) -> Result<HashMap<String, Analysis>> {
     }
     let connection = database(folders)?;
     let mut statement = connection
-        .prepare("SELECT path,size,modified,version,hash,sharpness,texture,error FROM analysis")?;
+        .prepare("SELECT path,size,version,hash,sharpness,texture,error FROM analysis")?;
     let rows = statement.query_map([], |row| {
-        let hash: Option<String> = row.get(4)?;
+        let hash: Option<String> = row.get(3)?;
         Ok((
             row.get::<_, String>(0)?,
             Analysis {
                 size: row.get(1)?,
-                modified: row.get(2)?,
-                version: row.get(3)?,
+                version: row.get(2)?,
                 hash: hash.and_then(|value| u64::from_str_radix(&value, 16).ok()),
-                sharpness: row.get(5)?,
-                texture: row.get(6)?,
-                error: row.get(7)?,
+                sharpness: row.get(4)?,
+                texture: row.get(5)?,
+                error: row.get(6)?,
             },
         ))
     })?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
+/// The analysis of a file, if still valid. As for kept files, the modification time does not count.
 fn current<'a>(media: &Media, rows: &'a HashMap<String, Analysis>) -> Option<&'a Analysis> {
-    rows.get(&media.relative).filter(|row| {
-        row.size == media.size && row.modified == media.modified && row.version == ALGORITHM_VERSION
-    })
+    rows.get(&media.relative)
+        .filter(|row| row.size == media.size && row.version == ALGORITHM_VERSION)
 }
 
 fn metrics(path: &Path) -> Result<(u64, f64, f64)> {
@@ -378,46 +415,108 @@ fn burst_timestamp(path: &Path) -> Option<(&'static str, i64)> {
     None
 }
 
-fn bursts(media: &[Media], gap: u64) -> Vec<Value> {
-    let mut timed: Vec<_> = media
+/// The hash of a photo that has enough texture to be compared with others.
+fn comparable_hash(media: &Media, rows: &HashMap<String, Analysis>) -> Option<u64> {
+    let row = current(media, rows)?;
+    let hash = row.hash?;
+    (row.error.is_none()
+        && row.texture.unwrap_or(0.0) >= MIN_TEXTURE
+        && (3..=61).contains(&hash.count_ones()))
+    .then_some(hash)
+}
+
+/// Groups photos of the same moment: visually close and taken within `gap` seconds of each other.
+fn doubles<'a>(
+    media: &'a [Media],
+    rows: &HashMap<String, Analysis>,
+    gap: u64,
+    distance: u32,
+) -> Vec<Vec<&'a Media>> {
+    let close = |a: u64, b: u64| (a ^ b).count_ones() <= distance;
+    let mut months: HashMap<Option<&Path>, Vec<(u64, &Media)>> = HashMap::new();
+    for media in media {
+        if let Some(hash) = comparable_hash(media, rows) {
+            months
+                .entry(media.path.parent())
+                .or_default()
+                .push((hash, media));
+        }
+    }
+    // Capture times need a file read each: only photos with a look-alike are worth it.
+    let mut timed = Vec::new();
+    for photos in months.values() {
+        for (index, (hash, media)) in photos.iter().enumerate() {
+            let has_look_alike = photos
+                .iter()
+                .enumerate()
+                .any(|(other, (candidate, _))| other != index && close(*hash, *candidate));
+            if has_look_alike {
+                if let Some((source, time)) = burst_timestamp(&media.path) {
+                    timed.push((source, time, &media.relative, *hash, *media));
+                }
+            }
+        }
+    }
+    timed.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+    let mut groups: Vec<Vec<(&str, i64, u64, &Media)>> = Vec::new();
+    let mut open = 0;
+    for (source, time, _, hash, media) in timed {
+        let recent = |(other, taken, _, _): &(&str, i64, u64, &Media)| {
+            *other == source && time.saturating_sub(*taken) as u64 <= gap
+        };
+        while open < groups.len() && !groups[open].last().is_some_and(recent) {
+            open += 1;
+        }
+        let matching = groups[open..].iter_mut().find(|group| {
+            group.len() < SIMILAR_GROUP_LIMIT
+                && group
+                    .iter()
+                    .any(|member| recent(member) && close(member.2, hash))
+        });
+        match matching {
+            Some(group) => group.push((source, time, hash, media)),
+            None => groups.push(vec![(source, time, hash, media)]),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|group| group.into_iter().map(|member| member.3).collect())
+        .collect()
+}
+
+/// The sharpest photo; among equally sharp ones, the largest file.
+fn recommended(members: &[&Media], rows: &HashMap<String, Analysis>) -> usize {
+    let sharpness: Vec<f64> = members
         .iter()
-        .filter_map(|media| {
-            burst_timestamp(&media.path).map(|(source, time)| (source, time, media))
+        .map(|media| {
+            current(media, rows)
+                .and_then(|row| row.sharpness)
+                .unwrap_or(0.0)
         })
         .collect();
-    timed.sort_by(|a, b| (a.0, a.1, &a.2.relative).cmp(&(b.0, b.1, &b.2.relative)));
-    let mut result = Vec::new();
-    let mut active: Vec<(&str, i64, &Media)> = Vec::new();
-    for entry in timed {
-        let separate = active.last().is_some_and(|last| {
-            last.0 != entry.0
-                || entry.1.saturating_sub(last.1) as u64 > gap
-                || entry.1.saturating_sub(active[0].1) > 60
-                || active.len() >= 12
-        });
-        if separate {
-            if active.len() >= 2 {
-                result.push(group(
-                    "burst",
-                    active
-                        .iter()
-                        .map(|(_, _, media)| item(media, None))
-                        .collect(),
-                ));
-            }
-            active.clear();
-        }
-        active.push(entry);
-    }
-    if active.len() >= 2 {
-        result.push(group(
-            "burst",
-            active
-                .iter()
-                .map(|(_, _, media)| item(media, None))
-                .collect(),
-        ));
-    }
+    let best = sharpness.iter().copied().fold(0.0, f64::max);
+    (0..members.len())
+        .filter(|&index| sharpness[index] >= best * COMPARABLE_SHARPNESS)
+        .max_by_key(|&index| (members[index].size, std::cmp::Reverse(index)))
+        .unwrap_or(0)
+}
+
+/// Turns look-alikes into suggestions, recommended photo first, most reclaimable space first.
+fn choices(reason: &str, groups: Vec<Vec<&Media>>, rows: &HashMap<String, Analysis>) -> Vec<Value> {
+    let mut result: Vec<Value> = groups
+        .into_iter()
+        .filter(|members| members.len() >= 2)
+        .map(|mut members| {
+            let best = members.remove(recommended(&members, rows));
+            members.insert(0, best);
+            let mut items: Vec<_> = members.iter().map(|media| item(media, None)).collect();
+            items[0]["recommended"] = json!(true);
+            let mut group = group(reason, items);
+            group["reclaimable"] = json!(members[1..].iter().map(|media| media.size).sum::<u64>());
+            group
+        })
+        .collect();
+    result.sort_by_key(|group| std::cmp::Reverse(group["reclaimable"].as_u64()));
     result
 }
 
@@ -438,20 +537,17 @@ fn partition_keys(hash: u64, distance: u32) -> Vec<(u32, u64)> {
     keys
 }
 
-fn similar(media: &[Media], rows: &HashMap<String, Analysis>, distance: u32) -> Vec<Value> {
+fn similar<'a>(
+    media: &'a [Media],
+    rows: &HashMap<String, Analysis>,
+    distance: u32,
+) -> Vec<Vec<&'a Media>> {
     let mut buckets: HashMap<(u32, u64), VecDeque<usize>> = HashMap::new();
-    let mut representatives: Vec<(u64, Vec<Value>)> = Vec::new();
+    let mut representatives: Vec<(u64, Vec<&Media>)> = Vec::new();
     for media in media {
-        let Some(row) = current(media, rows) else {
+        let Some(hash) = comparable_hash(media, rows) else {
             continue;
         };
-        let Some(hash) = row.hash else { continue };
-        if row.error.is_some()
-            || row.texture.unwrap_or(0.0) < MIN_TEXTURE
-            || !(3..=61).contains(&hash.count_ones())
-        {
-            continue;
-        }
         let keys = partition_keys(hash, distance);
         let mut candidates = HashSet::new();
         for key in &keys {
@@ -478,13 +574,11 @@ fn similar(media: &[Media], rows: &HashMap<String, Analysis>, distance: u32) -> 
                     .then_some((difference, index))
             })
             .min();
-        if let Some((difference, index)) = best {
-            representatives[index]
-                .1
-                .push(item(media, Some(f64::from(difference))));
+        if let Some((_, index)) = best {
+            representatives[index].1.push(media);
         } else {
             let index = representatives.len();
-            representatives.push((hash, vec![item(media, Some(0.0))]));
+            representatives.push((hash, vec![media]));
             for key in keys {
                 let bucket = buckets.entry(key).or_default();
                 if bucket.len() >= BUCKET_LIMIT {
@@ -496,8 +590,7 @@ fn similar(media: &[Media], rows: &HashMap<String, Analysis>, distance: u32) -> 
     }
     representatives
         .into_iter()
-        .filter(|(_, members)| members.len() >= 2)
-        .map(|(_, members)| group("similar", members))
+        .map(|(_, members)| members)
         .collect()
 }
 
@@ -509,11 +602,11 @@ pub fn results(
     distance: u32,
     quality_threshold: f64,
 ) -> Result<CleanupResults> {
-    if !matches!(mode, "large" | "bursts" | "similar" | "quality") {
+    if !matches!(mode, "large" | "doubles" | "similar" | "quality") {
         bail!("Unknown cleanup mode");
     }
-    if distance > 10 {
-        bail!("Similarity distance must be between 0 and 10");
+    if distance > MAX_DISTANCE {
+        bail!("Similarity distance must be between 0 and {MAX_DISTANCE}");
     }
     if !quality_threshold.is_finite() || quality_threshold < 0.0 {
         bail!("Quality threshold must be a nonnegative finite number");
@@ -557,8 +650,12 @@ pub fn results(
                 .map(|media| group("large", vec![item(media, None)]))
                 .collect()
         }
-        "bursts" => bursts(&eligible, gap_seconds),
-        "similar" => similar(&eligible, &rows, distance),
+        "doubles" => choices(
+            "doubles",
+            doubles(&eligible, &rows, gap_seconds, distance),
+            &rows,
+        ),
+        "similar" => choices("similar", similar(&eligible, &rows, distance), &rows),
         "quality" => {
             let mut selected: Vec<_> = eligible
                 .iter()
@@ -578,6 +675,7 @@ pub fn results(
         }
         _ => unreachable!(),
     };
-    let summary = json!({"eligible":eligible.len(),"analyzed":analyzed,"pending":pending,"unsupported":unsupported,"kept_excluded":kept,"groups":items.len(),"algorithm_version":ALGORITHM_VERSION,"approximate":true});
+    let mut summary = json!({"eligible":eligible.len(),"analyzed":analyzed,"pending":pending,"unsupported":unsupported,"kept_excluded":kept,"algorithm_version":ALGORITHM_VERSION,"approximate":true});
+    count_groups(&mut summary, &items);
     Ok(CleanupResults { items, summary })
 }

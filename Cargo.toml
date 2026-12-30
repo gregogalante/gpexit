@@ -1,6 +1,6 @@
 [package]
 name = "gpexit-desktop"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 rust-version = "1.91"
 description = "Local Google Photos archive manager"
@@ -46,6 +46,9 @@ url = "2"
 directories = "6"
 tauri = { version = "2", optional = true, features = ["protocol-asset"] }
 rfd = { version = "0.17", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 
 [profile.release]
 lto = "thin"
