@@ -4,6 +4,7 @@ pub mod config;
 pub mod dates;
 pub mod files;
 pub mod gallery;
+pub mod library;
 pub mod preview;
 pub mod service;
 pub mod task;

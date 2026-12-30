@@ -32,18 +32,11 @@ fn cancelling_large_video_cleanup_keeps_unmoved_video() -> Result<()> {
         time::{Duration, Instant},
     };
     let root = tempfile::tempdir()?;
-    let folders = Folders {
-        inputs: root.path().join("inputs"),
-        gallery: root.path().join("gallery"),
-        exports: root.path().join("exports"),
-    };
-    for path in [&folders.inputs, &folders.gallery, &folders.exports] {
-        fs::create_dir(path)?;
-    }
+    let folders = Folders::open(root.path())?;
     let video = folders.gallery.join("large.mp4");
     fs::File::create(&video)?.set_len(4 * 1024 * 1024 * 1024)?;
     let engine = Engine::new(root.path().join("settings.json"), root.path().join("cache"))?;
-    engine.request("POST", "/api/settings", serde_json::to_value(&folders)?)?;
+    engine.request("POST", "/api/settings", json!({"root": folders.root}))?;
     let found = engine.request("GET", "/api/cleanup?mode=large&min_bytes=1", Value::Null)?;
     let item = &found["items"][0]["items"][0];
     engine.request(

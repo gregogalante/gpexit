@@ -11,35 +11,48 @@
 <body>
   <div class="shell">
     <aside>
-      <div class="brand"><span class="brand-mark" aria-hidden="true">GP</span><div>GPExit<span class="brand-caption">Photo archive</span></div></div>
-      <div class="nav-caption">Your archive</div>
+      <div class="brand"><svg class="brand-mark" viewBox="100 100 824 824" aria-hidden="true"><rect x="100" y="100" width="824" height="824" rx="190" fill="currentColor"/><g fill="none" stroke="var(--page)" stroke-width="68" stroke-linecap="round" stroke-linejoin="round"><path d="M708 452V354a72 72 0 0 0-72-72H354a72 72 0 0 0-72 72v282a72 72 0 0 0 72 72h98"/><path d="M282 590 398 474 742 742M742 580v162H580"/></g><circle cx="574" cy="416" r="46" fill="var(--page)"/></svg>GPExit</div>
       <nav aria-label="Main navigation">
-        <button data-view="inputs"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v3h16v-3"/></svg>Import</button>
+        <button data-view="archive"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9m-9 4h4"/></svg>Archive</button>
         <button data-view="gallery"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m5 19 6-6 3 3 2-2 4 4"/></svg>Gallery & dates</button>
         <button data-view="cleanup"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M9 7V4h6v3m-8 0 1 13h8l1-13"/></svg>Assisted cleanup</button>
-        <button data-view="exports"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9m-9 4h4"/></svg>Export</button>
         <button data-view="tasks"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Activity</button>
         <button class="active" data-view="settings" aria-current="page"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10m4 0h2M4 17h2m4 0h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Settings</button>
       </nav>
       <div class="aside-note"><span class="local-dot" aria-hidden="true"></span>All on your computer<p>Original ZIPs are kept.<br>Your photos stay under your control.</p></div>
     </aside>
     <main>
-      <header class="page-header"><div><h1 id="title">Settings</h1><p id="subtitle">Choose where to keep your archives.</p></div><div id="status" class="status" role="status">Loading…</div></header>
-      <div id="storage-overview" class="storage-overview" hidden><div id="storage" class="storage-bar" aria-live="polite"><span class="muted">Calculating space…</span></div><button id="refresh-storage" class="quiet storage-refresh" data-operation aria-label="Refresh used and free space">Refresh</button></div>
+      <header class="page-header"><div><h1 id="title">Settings</h1><p id="subtitle"></p></div><div id="status" class="status" role="status">Loading…</div></header>
+      <div id="storage-overview" class="storage-overview" hidden><div class="storage-row"><div id="storage" class="storage-bar" aria-live="polite"><span class="muted">Calculating space…</span></div><button id="refresh-storage" class="quiet storage-refresh" data-operation aria-label="Refresh used and free space">Refresh</button></div><div id="disk" class="disk"></div></div>
       <div id="notice-box" class="feedback notice" hidden><div id="notice" role="status"></div><button id="dismiss-notice" class="feedback-close" aria-label="Dismiss message">×</button></div>
       <div id="error-box" class="feedback error" hidden><div id="error" role="alert"></div><button id="dismiss-error" class="feedback-close" aria-label="Dismiss error">×</button></div>
 
-      <section id="inputs" hidden aria-label="Import">
+      <section id="archive" hidden aria-label="Archive">
         <div class="card">
-          <div class="section-heading"><div><h2>Available archives</h2><p>ZIP files in the Inputs folder chosen in Settings.</p></div><button id="refresh" data-operation>Refresh list</button></div>
-          <div class="list-toolbar"><span id="input-summary" class="muted">Select the ZIP files to import.</span><div class="row"><button id="select-inputs" class="quiet" data-operation>Select all</button><button id="clear-inputs" class="quiet" data-operation>None</button></div></div>
-          <div id="input-list" class="file-list"></div>
+          <div class="step"><span class="step-number" aria-hidden="true">1</span><div class="step-body">
+            <div class="section-heading"><div><h2>Add new photos</h2><p>Choose the ZIP files downloaded from Google Takeout. They can stay where they are and are never modified.</p></div><button id="pick-archives" data-operation>Choose ZIP files</button></div>
+            <div id="picked-list" class="file-list" hidden></div>
+          </div></div>
+          <div class="step"><span class="step-number" aria-hidden="true">2</span><div class="step-body">
+            <h2>Archive password</h2>
+            <p id="password-hint"></p>
+            <div class="form-row"><label class="field" for="password"><span>Password <small>optional</small></span><input id="password" type="password" autocomplete="off" data-operation></label><label id="password-confirmation-field" class="field" for="password-confirmation" hidden><span>Repeat password</span><input id="password-confirmation" type="password" autocomplete="off" data-operation></label></div>
+          </div></div>
+          <div class="step"><span class="step-number" aria-hidden="true">3</span><div class="step-body">
+            <div class="section-heading"><div><h2>Load into the gallery</h2><p>Only the years your new photos belong to are opened. The others stay as they are.</p></div><button id="import" data-mutation>Load new photos</button></div>
+          </div></div>
+          <div class="step"><span class="step-number" aria-hidden="true">4</span><div class="step-body">
+            <div class="section-heading"><div><h2>Save to your archive</h2><p id="pending-summary"></p></div><div class="row"><button id="open-gallery" class="quiet" data-operation>Review in Gallery</button><button id="update" data-mutation>Update archive</button></div></div>
+          </div></div>
+          <div class="step"><span class="step-number" aria-hidden="true">5</span><div class="step-body">
+            <div class="section-heading"><div><h2>Free up space <small>optional</small></h2><p id="empty-summary"></p></div><button id="empty-gallery" data-mutation>Empty the gallery</button></div>
+          </div></div>
         </div>
         <div class="card">
-          <div class="section-heading"><div><h2>Import into the gallery</h2><p>Photos and videos organized by year and month. Identical content is detected.</p></div></div>
-          <div class="form-row"><label class="field" for="import-password"><span>ZIP password <small>optional</small></span><input id="import-password" type="password" placeholder="For protected archives" autocomplete="off" data-operation></label><label class="field compact-field" for="workers"><span>Parallel files</span><select id="workers" data-operation><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4" selected>4</option></select></label><button id="import" class="primary" data-mutation>Import selected</button></div>
-          <p class="hint">You can stop the import from Activity and resume it later.</p>
+          <div class="section-heading"><div><h2>Your years</h2><p>Open a year to browse, correct, or clean up its photos. You do not need this to add new ones.</p></div><button id="open-all" class="quiet" data-mutation>Open all</button></div>
+          <div id="year-list" class="year-list"></div>
         </div>
+        <div id="previous-card" class="card" hidden><div class="section-heading"><div><h2>Previous versions</h2><p id="previous-summary"></p></div><button id="discard-previous" data-mutation>Delete previous versions</button></div><p class="hint">ZIP files replaced by an update are kept in the Previous versions folder. Delete them when you are happy with the new ones.</p></div>
       </section>
 
       <section id="gallery" hidden aria-label="Gallery & dates">
@@ -62,28 +75,23 @@
 
       <section id="cleanup" hidden aria-label="Assisted cleanup">
         <div id="cleanup-busy" class="cleanup-busy" role="status" hidden><div><strong>Cleanup temporarily locked</strong><p>A task is running. To protect the gallery, selection and trash will be available when it ends. Your selections are kept.</p></div><button id="cleanup-show-task">View activity</button></div>
-        <div class="card cleanup-intro"><div class="section-heading"><div><h2>Take your time, you decide</h2><p>Photos marked Keep are protected and left out of suggestions.</p></div><button id="cleanup-analyze" data-mutation>Analyze photos</button></div><p class="hint">Large files and nearby shots are available right away. For similar photos and low detail, run the local preview analysis. Scores are approximate: always check the images before choosing.</p><div id="cleanup-summary" class="cleanup-summary" aria-live="polite"></div></div>
-        <div class="subtabs" role="tablist" aria-label="Cleanup mode"><button class="active" id="cleanup-tab-large" data-cleanup-mode="large" role="tab" aria-controls="cleanup-items" aria-selected="true">Large files</button><button id="cleanup-tab-bursts" data-cleanup-mode="bursts" role="tab" aria-controls="cleanup-items" aria-selected="false" tabindex="-1">Nearby shots</button><button id="cleanup-tab-similar" data-cleanup-mode="similar" role="tab" aria-controls="cleanup-items" aria-selected="false" tabindex="-1">Similar photos</button><button id="cleanup-tab-quality" data-cleanup-mode="quality" role="tab" aria-controls="cleanup-items" aria-selected="false" tabindex="-1">Low detail</button></div>
-        <div class="view-toolbar cleanup-filters"><div class="filter-row"><label id="cleanup-large-filter" class="field"><span>Minimum size</span><select id="cleanup-min-size" data-operation><option value="10">10 MB</option><option value="50">50 MB</option><option value="100">100 MB</option><option value="500">500 MB</option></select></label><label id="cleanup-bursts-filter" class="field" hidden><span>Maximum gap</span><select id="cleanup-gap" data-operation><option value="3">3 seconds</option><option value="10" selected>10 seconds</option><option value="30">30 seconds</option></select></label><label id="cleanup-similar-filter" class="field" hidden><span>Maximum visual distance</span><select id="cleanup-distance" data-operation><option value="0">0 · very close</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5" selected>5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10 · more lenient</option></select></label><label id="cleanup-quality-filter" class="field" hidden><span>Approximate threshold</span><select id="cleanup-quality" data-operation><option value="20">20 · stricter</option><option value="60" selected>60</option><option value="120">120 · more lenient</option></select></label></div><button id="cleanup-refresh" data-operation>Refresh suggestions</button></div>
+        <div class="card cleanup-intro"><div class="section-heading"><div><h2>Take your time, you decide</h2><p>Nothing is selected for you. Photos you keep are not suggested again.</p></div><button id="cleanup-analyze" data-mutation>Analyze photos</button></div><p class="hint">For double shots, GPExit recommends the sharpest photo, or the largest file when they are equally sharp. Always check the images before choosing.</p><div id="cleanup-summary" class="cleanup-summary" aria-live="polite"></div></div>
+        <div class="subtabs" role="tablist" aria-label="Cleanup mode"><button class="active" id="cleanup-tab-doubles" data-cleanup-mode="doubles" role="tab" aria-controls="cleanup-items" aria-selected="true">Double shots</button><button id="cleanup-tab-large" data-cleanup-mode="large" role="tab" aria-controls="cleanup-items" aria-selected="false" tabindex="-1">Large files</button><button id="cleanup-tab-quality" data-cleanup-mode="quality" role="tab" aria-controls="cleanup-items" aria-selected="false" tabindex="-1">Low detail</button></div>
+        <div class="view-toolbar cleanup-filters"><div class="filter-row"><label id="cleanup-when-filter" class="field"><span>Taken</span><select id="cleanup-when" data-operation><option value="doubles">Within a minute of each other</option><option value="similar">At any time</option></select></label><label id="cleanup-precision-filter" class="field"><span>Suggestions</span><select id="cleanup-precision" data-operation><option value="0">More cautious</option><option value="1" selected>Normal</option><option value="2">Broader</option></select></label><label id="cleanup-size-filter" class="field" hidden><span>Minimum size</span><select id="cleanup-min-size" data-operation><option value="10">10 MB</option><option value="50">50 MB</option><option value="100">100 MB</option><option value="500">500 MB</option></select></label></div><button id="cleanup-refresh" data-operation>Refresh suggestions</button></div>
         <div class="cleanup-selection"><div><strong id="cleanup-selection-count">No files selected</strong><p id="cleanup-selection-hint">You select the files · up to 500 · approximate logical size</p></div><div class="row"><button id="cleanup-clear" class="quiet" data-operation>Clear selection</button><button id="cleanup-trash" class="primary" data-mutation>Move to trash</button></div></div>
-        <div id="cleanup-result" hidden></div><div id="cleanup-items" role="tabpanel" aria-labelledby="cleanup-tab-large" aria-live="polite"></div><div id="cleanup-pager" class="pager" hidden><button id="cleanup-previous" data-operation>← Previous</button><span id="cleanup-page-label"></span><button id="cleanup-next" data-operation>Next →</button></div>
-      </section>
-
-      <section id="exports" hidden aria-label="Export">
-        <div class="card"><div class="section-heading"><div><h2>One copy, year by year</h2><p>Creates yearly ZIP files in the Exports folder. Existing yearly archives are updated.</p></div></div><div class="form-row"><label class="field" for="export-password"><span>AES-256 password <small>optional</small></span><input id="export-password" type="password" placeholder="Leave empty for ZIPs without a password" autocomplete="new-password" data-operation></label><label class="field" for="export-password-confirmation"><span>Repeat password</span><input id="export-password-confirmation" type="password" placeholder="Confirm the same password" autocomplete="new-password" data-operation></label><button id="export" class="primary" data-mutation>Create ZIP archives</button></div></div>
-        <div class="card"><div class="section-heading"><div><h2>Exported archives</h2><p>Yearly copies already in the Exports folder.</p></div></div><div id="export-list" class="file-list"></div></div>
+        <div id="cleanup-result" hidden></div><div id="cleanup-items" role="tabpanel" aria-labelledby="cleanup-tab-doubles" aria-live="polite"></div><div id="cleanup-pager" class="pager" hidden><button id="cleanup-previous" data-operation>← Previous</button><span id="cleanup-page-label"></span><button id="cleanup-next" data-operation>Next →</button></div>
       </section>
 
       <section id="tasks" hidden aria-label="Activity">
-        <div class="card task-card"><div class="section-heading"><div><h2 id="task-status">No task running</h2><p>One operation at a time keeps the gallery consistent.</p></div><button id="cancel-task" class="danger-quiet" disabled>Stop task</button></div><div class="task-progress"><progress id="task-progress" aria-label="Task progress"></progress><span id="progress-label" class="muted">No activity.</span></div><div id="cleanup-task-result" hidden></div><button id="cleanup-return" hidden>Back to cleanup</button></div>
+        <div class="card task-card"><div class="section-heading"><div><h2 id="task-status">No task running</h2><p>One operation at a time keeps the gallery consistent.</p></div><button id="cancel-task" disabled>Stop task</button></div><div class="task-progress"><progress id="task-progress" aria-label="Task progress"></progress><span id="progress-label" class="muted">No activity.</span></div></div>
         <details class="card task-details" open><summary>Operation details<span class="muted">Progress and any errors</span></summary><pre id="log" tabindex="0" aria-label="Activity log">No activity.</pre></details>
       </section>
 
       <section id="settings" aria-label="Settings">
-        <div class="card settings-intro"><div class="section-heading"><div><span class="eyebrow">Your folders</span><h2 id="settings-heading">Before you start, choose three folders</h2><p>Select Inputs, Gallery, and Exports. Your choices are remembered for next time.</p></div></div><div id="folder-choices"></div><div class="settings-save"><span id="settings-summary" class="muted">Choose all three folders to start.</span><button id="save-settings" class="primary" data-settings>Save folders</button></div><p class="hint">Folders must be separate. Changing a path does not move existing files.</p></div>
+        <div class="card settings-intro"><div class="section-heading"><div><h2>Archive folder</h2><p>The folder with your yearly ZIP files, such as 2024.zip and 2025.zip, or an empty one to start from scratch. It can be on an external disk.</p></div></div><div class="folder-choice"><span id="root" class="path"></span><button id="choose-root" data-settings>Choose folder</button></div><p class="hint">GPExit adds a Gallery folder to it, where the photos you are working on are kept. Changing the archive folder does not move or delete anything.</p></div>
         <div class="card settings-intro"><label class="field language-field" for="language"><span>Language</span><select id="language" data-settings><option value="en">English</option><option value="it">Italiano</option></select></label></div>
       </section>
-      <footer><span>Gallery</span><span id="gallery-path" class="path">Not configured</span></footer>
+      <footer><span>Archive</span><span id="archive-path" class="path">Not configured</span></footer>
     </main>
   </div>
 </body>

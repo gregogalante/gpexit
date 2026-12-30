@@ -26,19 +26,39 @@ GPExit is not yet notarized by Apple, so macOS blocks the first launch with a me
 
 Later launches open normally. Verify the download against `SHA256SUMS.txt` before allowing it.
 
-On first launch, select three existing folders using the native folder pickers:
+On first launch, choose your **archive folder**: the one that holds your yearly ZIP files, or an empty one. GPExit keeps in it:
 
-- **Inputs:** Your Google Photos Takeout ZIP files.
-- **Gallery:** Your organized photos, videos, metadata, and review state.
-- **Exports:** Your generated annual ZIP backups.
+- **`2013.zip`, `2014.zip`, …:** Your archive, one ZIP per year.
+- **Gallery:** The working copy of the years you are using.
+- **Previous versions:** The ZIP files replaced by an update, until you delete them.
 
-Folders must be distinct and cannot contain one another. Selecting a folder does not move its contents. GPExit remembers the paths after restarting; change them in Settings when needed. Passwords are never saved in settings or logs.
+Choosing a folder does not change its contents, and changing it later does not move anything. If an earlier version used three folders, choose the one with your yearly ZIP files; the others are not touched. Passwords are never saved in settings or logs.
+
+### Add new photos to your archive
+
+Everything happens in **Archive**:
+
+1. Choose the new Takeout ZIP files. They can stay in Downloads.
+2. Enter your archive password, if it has one.
+3. Click **Load new photos**. GPExit opens only the years those photos belong to and recognizes the ones you already have.
+4. Review them in **Gallery** if you like, then click **Update archive**.
+5. Optionally click **Empty the gallery** to free the space taken by the working copy.
+
+If your last backup was in mid-2026, only `2026.zip` is read and rewritten; older years stay closed. Under **Your years** you can open any other year to browse, correct, or clean up its photos.
+
+Each new ZIP is read back before it takes the place of the old one, and the update stops without changes if an archived photo is neither in the gallery nor in the trash. Photos you removed are remembered in `.gpexit-removed.json` and do not return with the next Takeout. Metadata files that match no photo are not carried into rewritten ZIP files. An archive keeps the password it was created with.
+
+The gallery can be emptied only when everything in it is saved. Its trash stays, and so do the photos you marked to keep: they are recognized when you open their year again.
+
+### External disks
+
+Choose a folder on the disk; APFS and exFAT both work. If the disk is disconnected, GPExit pauses and resumes when it returns; start an interrupted import again to complete it. Quit GPExit before ejecting: it holds a lock on the gallery while open.
 
 ## Import and organize
 
-Select input ZIP files, enter a password when required, and start importing. GPExit supports AES and traditional ZipCrypto archives, associates Google JSON metadata across selected ZIP files, and organizes media by year, month, and type. SHA-256 deduplication avoids storing identical media twice. Streaming extraction uses one to four workers and checkpoints completed work for resume.
+GPExit supports AES and traditional ZipCrypto archives, associates Google JSON metadata across the ZIP files loaded together, and organizes media by year, month, and type. SHA-256 deduplication avoids storing identical media twice. Streaming extraction uses four workers and checkpoints completed work for resume.
 
-The sidebar provides access to inputs, gallery, date review, assisted cleanup, exports, settings, and activity. Folder statistics show logical file sizes, file counts, and available gallery-volume space. Activity shows progress and the latest 500 log lines for the current session. Tasks can be cancelled; closing GPExit requests cancellation and waits for cleanup.
+Folder statistics show logical file sizes and file counts, and how much of the gallery disk is used by GPExit, used by other files, and free. Activity shows progress and the latest 500 log lines for the current session. Tasks can be cancelled; closing GPExit requests cancellation and waits for cleanup.
 
 ## Browse and correct dates
 
@@ -52,34 +72,34 @@ JPEG, PNG, GIF, WebP, TIFF, and BMP have cached image previews. Other formats re
 
 ## Assisted cleanup
 
-GPExit offers four local review tools:
+GPExit offers three local review tools:
 
+- **Double shots:** Photos that look alike and were taken within a minute of each other, or at any time. GPExit recommends the sharpest one, or the largest file when they are equally sharp. Keep it and select the others, or keep them all.
 - **Large files:** Photos and videos above a chosen size, largest first.
-- **Nearby shots:** Photos captured close together, grouped with bounded time spans.
-- **Similar photos:** Approximate visual matches using a difference hash.
 - **Low detail:** Photos with low estimated thumbnail sharpness.
 
 Run photo analysis to populate visual suggestions. No models are downloaded and no photos are uploaded. Analysis results are cached incrementally; unchanged photos reuse their results after restarting.
 
-Suggestions need human review: similar photos may contain different moments, and low detail does not prove blur. No files are preselected. Explicitly select files or groups and review the count and size before moving them to recoverable trash. Files marked to keep are protected. Bulk operations support cancellation and reject stale selections. GPExit does not permanently delete media.
+Suggestions need human review: similar photos may contain different moments, and low detail does not prove blur. No files are preselected. Select files or the alternatives to a photo and review the count and size before moving them to recoverable trash. Files marked to keep are protected. Bulk operations support cancellation and reject stale selections. GPExit does not permanently delete media.
 
-## Export and back up
+## Yearly ZIP files
 
-Create annual ZIP64 archives, optionally encrypted with AES-256. Encrypted export requires entering the password twice. Input archives remain untouched. Interrupted exports do not replace previously completed archives.
+Yearly archives are ZIP64 files, optionally encrypted with AES-256; a new archive asks for its password twice. An interrupted update does not replace existing ZIP files.
 
-Back up the **entire gallery, including hidden files**, to preserve review state and recoverable removals:
+The yearly ZIP files hold your photos, metadata, and date corrections. Back up the **Gallery folder too, including hidden files**, only if you want to keep review marks and recoverable removals:
 
 ```text
-gallery/
+Gallery/
   YYYY/MM/photos/...
   YYYY/MM/videos/...
   .gpexit-dates.sqlite3
   .gpexit-progress.sqlite3
   .gpexit-cleanup.sqlite3
+  .gpexit-library.sqlite3
   .gpexit-trash/...
 ```
 
-Trash is excluded from browsing and new exports. Existing exported ZIP files retain their previous contents until regenerated. Photo/JSON pairs carry date corrections independently of SQLite; annual exports also include the manual-date manifest. Cleanup analysis is derived data and can be rebuilt.
+Trash is excluded from browsing and from updated ZIP files. Photo/JSON pairs carry date corrections independently of SQLite; yearly ZIP files also include the manual-date manifest. Cleanup analysis is derived data and can be rebuilt.
 
 GPExit locks the selected gallery to prevent concurrent app instances from modifying it. Avoid modifying gallery contents with another archive tool while a task is running.
 

@@ -15,14 +15,7 @@ fn main() -> Result<()> {
         .with_context(|| format!("Cannot open source gallery: {}", source.display()))?;
     anyhow::ensure!(source.is_dir(), "Gallery directory not found");
     let temporary = tempfile::tempdir()?;
-    let folders = Folders {
-        inputs: temporary.path().join("inputs"),
-        gallery: temporary.path().join("gallery"),
-        exports: temporary.path().join("exports"),
-    };
-    for folder in [&folders.inputs, &folders.gallery, &folders.exports] {
-        fs::create_dir(folder)?;
-    }
+    let folders = Folders::open(temporary.path())?;
     let started = Instant::now();
     let mut photos = 0;
     let mut bytes = 0;
@@ -61,7 +54,7 @@ fn main() -> Result<()> {
     let cached = cleanup::analyze(&folders, &cache, &TaskContext::default())?;
     let cached_seconds = started.elapsed().as_secs_f64();
     let mut views = serde_json::Map::new();
-    for mode in ["large", "bursts", "similar", "quality"] {
+    for mode in ["large", "doubles", "similar", "quality"] {
         let started = Instant::now();
         let results = cleanup::results(&folders, mode, 1024 * 1024, 3, 3, 100.0)?;
         views.insert(mode.into(), json!({"seconds":started.elapsed().as_secs_f64(),"groups":results.items.len(),"summary":results.summary}));

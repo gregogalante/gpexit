@@ -31,16 +31,9 @@ fn native_preview_applies_exif_orientation_and_keeps_original() -> Result<()> {
 #[test]
 fn preview_cache_reuses_files_invalidates_changed_media_and_rejects_escape() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let folders = Folders {
-        inputs: root.path().join("inputs"),
-        gallery: root.path().join("gallery"),
-        exports: root.path().join("exports"),
-    };
-    for path in [&folders.inputs, &folders.gallery, &folders.exports] {
-        fs::create_dir(path)?;
-    }
+    let folders = Folders::open(root.path())?;
     let engine = Engine::new(root.path().join("settings.json"), root.path().join("cache"))?;
-    engine.request("POST", "/api/settings", serde_json::to_value(&folders)?)?;
+    engine.request("POST", "/api/settings", json!({"root": folders.root}))?;
     let source = folders.gallery.join("sample.png");
     RgbImage::from_pixel(20, 10, image::Rgb([1, 2, 3])).save(&source)?;
     let first = preview::source(&engine, "sample.png")?;

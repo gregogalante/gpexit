@@ -111,11 +111,14 @@ fn valid_year(value: &str) -> bool {
             .is_ok_and(|year| (1900..=2099).contains(&year))
 }
 
+/// Names of the yearly folders and ZIPs.
+pub(crate) fn is_year(value: &str) -> bool {
+    valid_year(value) || value == "Unknown year"
+}
+
 fn manifest(path: &str) -> bool {
     let parts: Vec<_> = path.split('/').collect();
-    parts.len() == 2
-        && parts[1] == ".gpexit-dates.json"
-        && (valid_year(parts[0]) || parts[0] == "Unknown year")
+    parts.len() == 2 && parts[1] == ".gpexit-dates.json" && is_year(parts[0])
 }
 
 fn manifest_decisions(value: Value) -> Result<HashMap<String, String>> {
@@ -348,10 +351,10 @@ fn save_sidecar(destination: &Path, raw: Option<&[u8]>) -> Result<()> {
     }
     let mut temporary = NamedTempFile::new_in(path.parent().context("Invalid metadata path")?)?;
     temporary.write_all(raw)?;
-    match temporary.persist_noclobber(&path) {
-        Ok(_) => Ok(()),
-        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error.error.into()),
+    match files::persist_new(temporary, &path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -392,6 +395,8 @@ fn extract(
             last_report = Instant::now();
         }
     }
+    // Without this, unplugging the disk can leave empty or truncated media under its final name.
+    files::flush_to_disk(temporary.as_file())?;
     Ok(Extracted {
         member,
         checksum: hex::encode(digest.finalize()),
@@ -491,10 +496,7 @@ impl ImportState<'_> {
                 &files::safe_filename(name),
                 checksum,
             )?;
-            extracted
-                .temporary
-                .persist_noclobber(&destination)
-                .map_err(|error| error.error)?;
+            files::persist_new(extracted.temporary, &destination)?;
             save_sidecar(&destination, raw)?;
             if let Some(date) = manual {
                 gallery::update_sidecar_date(&destination, date)?;
@@ -514,7 +516,20 @@ impl ImportState<'_> {
     }
 }
 
-/// Import with at most four streaming extraction workers and deterministic commit order.
+const STAGING_PREFIX: &str = ".import-";
+
+/// An unplugged disk or a crash prevents the staging directory from removing itself.
+pub(crate) fn remove_stale_staging(folder: &Path, prefix: &str) -> Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let stale = entry.file_name().to_string_lossy().starts_with(prefix);
+        if stale && entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 pub fn import_archives(
     folders: &Folders,
     paths: &[PathBuf],
@@ -522,6 +537,40 @@ pub fn import_archives(
     workers: usize,
     ctx: &TaskContext,
 ) -> Result<Value> {
+    Ok(import_with(folders, paths, password, workers, &HashSet::new(), ctx)?.counts)
+}
+
+pub(crate) struct Imported {
+    pub counts: Value,
+    pub session: String,
+    /// Every photo and video in the gallery, by checksum.
+    pub index: HashMap<String, PathBuf>,
+}
+
+/// Checksums of every media member read from `archive` during an import session.
+pub(crate) fn imported_checksums(
+    gallery: &Path,
+    session: &str,
+    archive: &Path,
+) -> Result<HashSet<String>> {
+    let database = checkpoint(gallery)?;
+    let mut statement =
+        database.prepare("SELECT checksum FROM completed WHERE session = ?1 AND archive = ?2")?;
+    let archive = archive.canonicalize()?.to_string_lossy().into_owned();
+    let rows = statement.query_map(params![session, archive], |row| row.get(0))?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
+/// Import with at most four streaming extraction workers and deterministic commit order. Media
+/// whose checksum is in `removed` is skipped like media in the trash.
+pub(crate) fn import_with(
+    folders: &Folders,
+    paths: &[PathBuf],
+    password: &str,
+    workers: usize,
+    removed: &HashSet<String>,
+    ctx: &TaskContext,
+) -> Result<Imported> {
     if paths.is_empty() {
         bail!("Select at least one ZIP file");
     }
@@ -533,11 +582,13 @@ pub fn import_archives(
     let (metadata, imported_decisions) = collect_metadata(paths, password, ctx)?;
     gallery::set_decisions(&folders.gallery, &imported_decisions)?;
     let overrides = gallery::load_decisions(&folders.gallery)?;
-    let discarded = gallery::trashed_hashes(folders)?;
+    let mut discarded = gallery::trashed_hashes(folders)?;
+    discarded.extend(removed.iter().cloned());
     ctx.log("Checking existing gallery contents");
     let mut index = index_gallery(&folders.gallery, &overrides, ctx)?;
     let database = checkpoint(&folders.gallery)?;
-    let staging = TempDir::with_prefix_in(".import-", &folders.gallery)?;
+    remove_stale_staging(&folders.gallery, STAGING_PREFIX)?;
+    let staging = TempDir::with_prefix_in(STAGING_PREFIX, &folders.gallery)?;
     let mut counts = Counts::default();
     for archive_path in paths {
         ctx.check_cancelled()?;
@@ -561,7 +612,9 @@ pub fn import_archives(
             }
             let name = basename(&member.path);
             if files::media_kind(name).is_none() {
-                if !name.to_lowercase().ends_with(".json") {
+                if !name.to_lowercase().ends_with(".json")
+                    && !files::is_system_file(Path::new(name))
+                {
                     counts.unrecognized += 1;
                 }
                 continue;
@@ -643,98 +696,182 @@ pub fn import_archives(
         "Import complete: {} new, {} duplicates, {} resumed, {} trashed",
         counts.imported, counts.duplicates, counts.resumed, counts.trashed
     ));
-    Ok(counts.value())
+    Ok(Imported {
+        counts: counts.value(),
+        session,
+        index,
+    })
 }
 
-/// Create annual ZIPs atomically, preserving review decisions and optional AES-256 encryption.
-pub fn export_archives(folders: &Folders, password: &str, ctx: &TaskContext) -> Result<Value> {
-    fs::create_dir_all(&folders.exports)?;
-    let overrides = gallery::load_decisions(&folders.gallery)?;
-    let mut years: Vec<_> = fs::read_dir(&folders.gallery)?
-        .filter_map(std::result::Result::ok)
-        .filter(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            entry
-                .file_type()
-                .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
-                && (valid_year(&name) || name == "Unknown year")
-        })
-        .collect();
-    years.sort_by_key(|entry| entry.file_name());
-    let mut generated = Vec::new();
-    for (year_number, year) in years.iter().enumerate() {
-        ctx.check_cancelled()?;
-        let name = year.file_name().to_string_lossy().into_owned();
-        let destination = folders.exports.join(format!("{name}.zip"));
-        ctx.log(format!("Creating {}", destination.display()));
-        let mut temporary = NamedTempFile::new_in(&folders.exports)?;
-        let mut archive = ZipWriter::new(temporary.as_file_mut());
-        let mut options = FileOptions::<()>::default()
-            .compression_method(CompressionMethod::Stored)
-            .large_file(true);
-        if !password.is_empty() {
-            options = options.with_aes_encryption(AesMode::Aes256, password);
+/// Yearly folders of the gallery, by name.
+pub(crate) fn gallery_years(gallery: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let mut years = Vec::new();
+    for entry in fs::read_dir(gallery)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type()?.is_dir() && is_year(&name) {
+            years.push((name, entry.path()));
         }
-        let mut year_decisions = HashMap::new();
-        let mut entries: Vec<_> = walkdir::WalkDir::new(year.path())
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|entry| !entry.file_type().is_symlink())
-            .collect::<std::result::Result<_, _>>()?;
-        entries.sort_by_key(|entry| entry.path().to_owned());
-        let mut buffer = vec![0; CHUNK];
-        for entry in entries {
-            ctx.check_cancelled()?;
-            if !entry.file_type().is_file() || entry.file_name() == ".gpexit-dates.json" {
-                continue;
-            }
-            let relative = entry
-                .path()
-                .strip_prefix(&folders.gallery)?
-                .to_str()
-                .context("Filename is not valid UTF-8")?
-                .replace('\\', "/");
-            archive.start_file(relative, options)?;
-            let mut source = File::open(entry.path())?;
-            let track_hash = !overrides.is_empty()
-                && files::media_kind(entry.path().to_string_lossy().as_ref()).is_some();
-            let mut digest = Sha256::new();
-            loop {
-                ctx.check_cancelled()?;
-                let size = source.read(&mut buffer)?;
-                if size == 0 {
-                    break;
-                }
-                archive.write_all(&buffer[..size])?;
-                if track_hash {
-                    digest.update(&buffer[..size]);
-                }
-            }
-            if track_hash {
-                let checksum = hex::encode(digest.finalize());
-                if let Some(date) = overrides.get(&checksum) {
-                    year_decisions.insert(checksum, date.clone());
-                }
-            }
-        }
-        if !year_decisions.is_empty() {
-            archive.start_file(format!("{name}/.gpexit-dates.json"), options)?;
-            archive.write_all(&serde_json::to_vec(&year_decisions)?)?;
-        }
-        archive.finish()?;
-        ctx.check_cancelled()?;
-        temporary.as_file().sync_all()?;
-        temporary
-            .persist(&destination)
-            .map_err(|error| error.error)?;
-        generated.push(
-            destination
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
-        );
-        ctx.progress((year_number + 1) as u64, years.len() as u64);
     }
-    Ok(json!({"archives": generated}))
+    years.sort();
+    Ok(years)
+}
+
+/// Files of a gallery year that belong in its ZIP, in a stable order.
+pub(crate) fn year_entries(year: &Path) -> Result<Vec<walkdir::DirEntry>> {
+    let mut entries: Vec<_> = walkdir::WalkDir::new(year)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| !entry.file_type().is_symlink())
+        .collect::<std::result::Result<_, _>>()?;
+    entries.retain(|entry| {
+        entry.file_type().is_file()
+            && entry.file_name() != ".gpexit-dates.json"
+            && !files::is_system_file(entry.path())
+    });
+    entries.sort_by_key(|entry| entry.path().to_owned());
+    Ok(entries)
+}
+
+/// Writes one yearly ZIP with its date decisions and returns the checksums of its media.
+pub(crate) fn write_year(
+    gallery: &Path,
+    year: &str,
+    entries: &[walkdir::DirEntry],
+    password: &str,
+    destination: &Path,
+    ctx: &TaskContext,
+) -> Result<HashSet<String>> {
+    let overrides = gallery::load_decisions(gallery)?;
+    let file = File::create(destination)?;
+    let mut archive = ZipWriter::new(&file);
+    let mut options = FileOptions::<()>::default()
+        .compression_method(CompressionMethod::Stored)
+        .large_file(true);
+    if !password.is_empty() {
+        options = options.with_aes_encryption(AesMode::Aes256, password);
+    }
+    let mut checksums = HashSet::new();
+    let mut decisions = HashMap::new();
+    let mut buffer = vec![0; CHUNK];
+    for entry in entries {
+        let relative = entry
+            .path()
+            .strip_prefix(gallery)?
+            .to_str()
+            .context("Filename is not valid UTF-8")?
+            .replace('\\', "/");
+        archive.start_file(relative, options)?;
+        let mut source = File::open(entry.path())?;
+        let checksum = copy_hashed(&mut source, &mut archive, &mut buffer, ctx)?;
+        if files::media_kind(entry.path().to_string_lossy().as_ref()).is_some() {
+            if let Some(date) = overrides.get(&checksum) {
+                decisions.insert(checksum.clone(), date.clone());
+            }
+            checksums.insert(checksum);
+        }
+    }
+    if !decisions.is_empty() {
+        archive.start_file(format!("{year}/.gpexit-dates.json"), options)?;
+        archive.write_all(&serde_json::to_vec(&decisions)?)?;
+    }
+    archive.finish()?;
+    ctx.check_cancelled()?;
+    file.sync_all()?;
+    Ok(checksums)
+}
+
+fn copy_hashed(
+    source: &mut impl Read,
+    destination: &mut impl Write,
+    buffer: &mut [u8],
+    ctx: &TaskContext,
+) -> Result<String> {
+    let mut digest = Sha256::new();
+    loop {
+        ctx.check_cancelled()?;
+        let size = source.read(buffer)?;
+        if size == 0 {
+            return Ok(hex::encode(digest.finalize()));
+        }
+        destination.write_all(&buffer[..size])?;
+        digest.update(&buffer[..size]);
+    }
+}
+
+/// Reads a whole ZIP, checking its integrity, and returns the checksums of its media.
+pub(crate) fn read_checksums(
+    path: &Path,
+    password: &str,
+    ctx: &TaskContext,
+) -> Result<HashSet<String>> {
+    let mut archive = open_zip(path)?;
+    let mut checksums = HashSet::new();
+    let mut buffer = vec![0; CHUNK];
+    for member in members(&mut archive)? {
+        if member.directory {
+            continue;
+        }
+        let mut source = archive
+            .by_index_decrypt(member.index, password.as_bytes())
+            .with_context(|| format!("Cannot open {}; check ZIP password", member.path))?;
+        let checksum = copy_hashed(&mut source, &mut std::io::sink(), &mut buffer, ctx)?;
+        if files::media_kind(basename(&member.path)).is_some() {
+            checksums.insert(checksum);
+        }
+    }
+    Ok(checksums)
+}
+
+/// A small member that tells how the photos in the ZIP are protected; none when it holds none.
+fn sample(archive: &ZipArchive<File>) -> Option<usize> {
+    let find = |matches: fn(&str) -> bool| {
+        archive
+            .file_names()
+            .position(|name| name.is_ok_and(|name| matches(basename(&name))))
+    };
+    find(|name| name.to_lowercase().ends_with(".json"))
+        .or_else(|| find(|name| files::media_kind(name).is_some()))
+}
+
+pub(crate) fn is_encrypted(path: &Path) -> Result<bool> {
+    let mut archive = open_zip(path)?;
+    match sample(&archive) {
+        Some(index) => Ok(archive.by_index_raw(index)?.encrypted()),
+        None => Ok(false),
+    }
+}
+
+pub(crate) fn opens_with(path: &Path, password: &str) -> Result<bool> {
+    let mut archive = open_zip(path)?;
+    let Some(index) = sample(&archive) else {
+        return Ok(true);
+    };
+    // Reading to the end also authenticates the content, not only the password verifier.
+    let opened = archive
+        .by_index_decrypt(index, password.as_bytes())
+        .is_ok_and(|mut member| std::io::copy(&mut member, &mut std::io::sink()).is_ok());
+    Ok(opened)
+}
+
+/// Manual dates stored in a yearly ZIP, without reading its photos.
+pub(crate) fn year_decisions(
+    path: &Path,
+    year: &str,
+    password: &str,
+) -> Result<HashMap<String, String>> {
+    let mut archive = open_zip(path)?;
+    let name = format!("{year}/.gpexit-dates.json");
+    let Some(index) = archive.index_for_name(&name) else {
+        return Ok(HashMap::new());
+    };
+    let size = archive.by_index_raw(index)?.size();
+    let member = Member {
+        index,
+        path: name,
+        size,
+        directory: false,
+    };
+    let raw = read_json(&mut archive, &member, password)?;
+    manifest_decisions(serde_json::from_slice(&raw).context("Invalid date manifest")?)
 }

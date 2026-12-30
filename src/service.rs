@@ -1,10 +1,10 @@
 use crate::{
-    archive, cleanup,
+    cleanup,
     config::{self, Folders},
-    files, gallery,
+    files, gallery, library,
     task::TaskManager,
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use fs2::FileExt;
 use serde_json::{json, Value};
 use std::{
@@ -25,7 +25,7 @@ pub struct Engine {
     gallery_lock: Mutex<Option<(PathBuf, File)>>,
     gallery_cache: Mutex<Snapshot>,
     conflict_cache: Mutex<Snapshot>,
-    cleanup_cache: Mutex<std::collections::HashMap<String, Arc<cleanup::CleanupResults>>>,
+    cleanup_cache: Mutex<std::collections::HashMap<String, cleanup::CleanupResults>>,
     pub preview_lock: Mutex<()>,
     startup_error: Mutex<Option<String>>,
 }
@@ -43,12 +43,24 @@ fn field<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
         .with_context(|| format!("Missing {name}"))
 }
 
+/// An optional list of strings.
+fn strings(value: &Value, name: &str) -> Result<Vec<String>> {
+    match value.get(name) {
+        Some(list) => {
+            serde_json::from_value(list.clone()).with_context(|| format!("Invalid {name}"))
+        }
+        None => Ok(vec![]),
+    }
+}
+
+const UNAVAILABLE: &str = "GPExit folder not available. If it is on an external disk, connect it: GPExit resumes on its own.";
+
 impl Engine {
     pub fn new(settings_path: PathBuf, cache_path: PathBuf) -> Result<Arc<Self>> {
         fs::create_dir_all(&cache_path)?;
         let (folders, error) = match config::load(&settings_path) {
             Ok(folders) => (folders, None),
-            Err(e) => (None, Some(format!("Cannot read settings: {e:#}"))),
+            Err(e) => (None, Some(format!("{e:#}"))),
         };
         let engine = Arc::new(Self {
             folders: Mutex::new(folders),
@@ -63,16 +75,7 @@ impl Engine {
             preview_lock: Mutex::new(()),
             startup_error: Mutex::new(error),
         });
-        let saved = lock(&engine.folders)?.clone();
-        if let Some(saved) = saved {
-            match saved.validate().and_then(|folders| {
-                engine.acquire_gallery(&folders)?;
-                Ok(folders)
-            }) {
-                Ok(folders) => *lock(&engine.folders)? = Some(folders),
-                Err(error) => *lock(&engine.startup_error)? = Some(format!("{error:#}")),
-            }
-        }
+        engine.sync_availability()?;
         Ok(engine)
     }
     fn open_gallery_lock(folders: &Folders) -> Result<File> {
@@ -86,13 +89,34 @@ impl Engine {
             .context("Gallery already open in another GPExit desktop instance")?;
         Ok(file)
     }
-    fn acquire_gallery(&self, folders: &Folders) -> Result<()> {
+    /// Follows the saved folders as their disk is disconnected and reconnected.
+    fn sync_availability(&self) -> Result<()> {
         let mut held = lock(&self.gallery_lock)?;
-        if held.as_ref().is_some_and(|(p, _)| *p == folders.gallery) {
+        let Some(saved) = lock(&self.folders)?.clone() else {
+            return Ok(());
+        };
+        let available = saved.root.is_dir();
+        if available && saved.gallery.is_dir() && held.is_some() {
             return Ok(());
         }
-        let file = Self::open_gallery_lock(folders)?;
-        *held = Some((folders.gallery.clone(), file));
+        // A lock taken before a disconnection does not protect the reconnected volume.
+        *held = None;
+        let opened = if available {
+            // The gallery is a working copy: when it is gone it starts again from the ZIPs.
+            Folders::open(&saved.root)
+                .and_then(|folders| Ok((Self::open_gallery_lock(&folders)?, folders)))
+        } else {
+            Err(anyhow!(UNAVAILABLE))
+        };
+        *lock(&self.startup_error)? = match opened {
+            Ok((file, folders)) => {
+                *held = Some((folders.gallery.clone(), file));
+                *lock(&self.folders)? = Some(folders);
+                None
+            }
+            Err(error) => Some(format!("{error:#}")),
+        };
+        self.invalidate();
         Ok(())
     }
     pub fn configured_folders(&self) -> Result<Folders> {
@@ -101,7 +125,7 @@ impl Engine {
         }
         lock(&self.folders)?
             .clone()
-            .context("Select inputs, gallery and exports in Settings first.")
+            .context("Choose your archive folder in Settings first.")
     }
     pub fn invalidate(&self) {
         if let Ok(mut cache) = self.cleanup_cache.lock() {
@@ -114,11 +138,41 @@ impl Engine {
             *cache = None;
         }
     }
+    /// Files picked in a cleanup view, by path with their fingerprint. All must be unchanged.
+    fn cleanup_selection(
+        folders: &Folders,
+        body: &Value,
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        let selected = body
+            .get("items")
+            .and_then(Value::as_array)
+            .context("Select at least one file.")?;
+        if selected.is_empty() || selected.len() > 500 {
+            bail!("Select between 1 and 500 files.");
+        }
+        let mut paths = std::collections::BTreeMap::new();
+        for item in selected {
+            let relative = field(item, "path")?;
+            let fingerprint = field(item, "fingerprint")?;
+            if paths
+                .insert(relative.to_string(), fingerprint.to_string())
+                .is_some()
+            {
+                bail!("Duplicate selection.");
+            }
+            let path = files::media_path(&folders.gallery, relative)?;
+            if cleanup::fingerprint(&path)? != fingerprint {
+                bail!("A selected file has changed; refresh the cleanup view before continuing.");
+            }
+        }
+        Ok(paths)
+    }
     fn settings(&self) -> Result<Value> {
         let folders = lock(&self.folders)?.clone();
         let configured = self.configured_folders().is_ok();
         let error = lock(&self.startup_error)?.clone();
-        Ok(json!({"folders":folders, "configured":configured, "error":error}))
+        let root = folders.map(|folders| folders.root);
+        Ok(json!({"root":root, "configured":configured, "error":error}))
     }
     fn idle_guard(&self) -> Result<MutexGuard<'_, ()>> {
         let guard = match self.gate.try_lock() {
@@ -161,18 +215,22 @@ impl Engine {
             .transpose()?
             .unwrap_or(1)
             .max(1);
+        if method == "GET" && matches!(url.path(), "/api/settings" | "/api/state") {
+            self.sync_availability()?;
+        }
         if method == "GET" && url.path() == "/api/settings" {
             return self.settings();
         }
         if method == "GET" && url.path() == "/api/state" {
             let folders = lock(&self.folders)?.clone();
             let valid = self.configured_folders().is_ok();
+            let library = match folders.as_ref().filter(|_| valid) {
+                Some(folders) => library::overview(folders)?,
+                None => Value::Null,
+            };
             return Ok(
-                json!({"configured":valid, "folders":folders, "error":*lock(&self.startup_error)?,
-                "gallery":folders.as_ref().map(|f| f.gallery.to_string_lossy().to_string()).unwrap_or_default(),
-                "inputs":if valid { listing(&folders.as_ref().unwrap().inputs)? } else { vec![] },
-                "exports":if valid { listing(&folders.as_ref().unwrap().exports)? } else { vec![] },
-                "task":self.tasks.status()}),
+                json!({"configured":valid, "error":*lock(&self.startup_error)?, "library":library,
+                "root":folders.map(|folders| folders.root), "task":self.tasks.status()}),
             );
         }
         if method == "POST" && url.path() == "/api/cancel" {
@@ -181,8 +239,7 @@ impl Engine {
         }
         if method == "POST" && url.path() == "/api/settings" {
             let _guard = self.idle_guard()?;
-            let folders: Folders = serde_json::from_value(body)?;
-            let folders = folders.validate()?;
+            let folders = Folders::open(Path::new(field(&body, "root")?))?;
             // Retain the previous gallery lock if persisting the replacement settings fails.
             let mut held = lock(&self.gallery_lock)?;
             let replacement = if held
@@ -197,9 +254,9 @@ impl Engine {
             if let Some(file) = replacement {
                 *held = Some((folders.gallery.clone(), file));
             }
-            drop(held);
             *lock(&self.folders)? = Some(folders);
             *lock(&self.startup_error)? = None;
+            drop(held);
             self.invalidate();
             return self.settings();
         }
@@ -212,58 +269,40 @@ impl Engine {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            let workers = body.get("workers").and_then(Value::as_u64).unwrap_or(4);
-            if !(1..=4).contains(&workers) {
-                bail!("Workers must be between 1 and 4.");
-            }
-            let paths = if action == "import" {
-                let names = body
-                    .get("inputs")
-                    .and_then(Value::as_array)
-                    .context("Select input ZIP files")?;
-                if names.is_empty() {
-                    bail!("Select at least one ZIP file.");
-                }
-                let allowed = listing(&folders.inputs)?;
-                let mut paths = vec![];
-                for name in names {
-                    let name = name.as_str().context("Invalid ZIP name")?;
-                    if !allowed.iter().any(|file| file["name"] == name) {
-                        bail!("Input ZIP not found: {name}");
+            let mut picked = vec![];
+            let mut years = vec![];
+            match action.as_str() {
+                "import" => {
+                    picked = strings(&body, "inputs")?
+                        .into_iter()
+                        .map(PathBuf::from)
+                        .collect();
+                    years = strings(&body, "years")?;
+                    for path in &picked {
+                        if !path.is_absolute() || !is_zip(path) || !path.is_file() {
+                            bail!("Input ZIP not found: {}", path.display());
+                        }
                     }
-                    paths.push(folders.inputs.join(name));
                 }
-                paths
-            } else if action == "export" {
-                if password
-                    != body
-                        .get("password_confirmation")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                {
-                    bail!("Export passwords do not match.");
+                "export" => {
+                    // A new archive takes this password; later ones are checked against its ZIPs.
+                    let created = library::overview(&folders)?["volumes"] == json!([]);
+                    let confirmation = body.get("password_confirmation").and_then(Value::as_str);
+                    if created && confirmation.unwrap_or("") != password {
+                        bail!("The passwords do not match.");
+                    }
                 }
-                vec![]
-            } else if action == "analyze" {
-                vec![]
-            } else {
-                bail!("Unknown task");
-            };
+                "analyze" | "empty" => {}
+                _ => bail!("Unknown task"),
+            }
             let engine = self.clone();
             self.tasks.start(move |context| {
                 let _guard = lock(&engine.gate)?;
-                let result = if action == "import" {
-                    archive::import_archives(
-                        &folders,
-                        &paths,
-                        &password,
-                        workers as usize,
-                        &context,
-                    )
-                } else if action == "analyze" {
-                    cleanup::analyze(&folders, &engine.cache_path, &context)
-                } else {
-                    archive::export_archives(&folders, &password, &context)
+                let result = match action.as_str() {
+                    "import" => library::import(&folders, &picked, &years, &password, &context),
+                    "empty" => library::empty_gallery(&folders, &context),
+                    "analyze" => cleanup::analyze(&folders, &engine.cache_path, &context),
+                    _ => library::update(&folders, &password, &context),
                 };
                 engine.invalidate();
                 result
@@ -275,6 +314,10 @@ impl Engine {
         }
         let _guard = self.idle_guard()?;
         match (method, url.path()) {
+            ("POST", "/api/archive/discard-previous") => {
+                library::discard_previous(&folders)?;
+                Ok(json!({"ok":true}))
+            }
             ("GET", "/api/cleanup") => {
                 let mode = if text("mode").is_empty() {
                     "large"
@@ -301,9 +344,9 @@ impl Engine {
                     .map(|v| v.parse::<f64>())
                     .transpose()?
                     .unwrap_or(60.0);
-                if !["large", "bursts", "similar", "quality"].contains(&mode)
+                if !["large", "doubles", "similar", "quality"].contains(&mode)
                     || !(1..=60).contains(&gap)
-                    || distance > 10
+                    || distance > cleanup::MAX_DISTANCE
                     || !quality.is_finite()
                     || !(0.0..=5000.0).contains(&quality)
                 {
@@ -320,9 +363,7 @@ impl Engine {
                     }
                     cache.insert(
                         key.clone(),
-                        Arc::new(cleanup::results(
-                            &folders, mode, min_bytes, gap, distance, quality,
-                        )?),
+                        cleanup::results(&folders, mode, min_bytes, gap, distance, quality)?,
                     );
                 }
                 let result = cache.get(&key).context("Cleanup results unavailable")?;
@@ -330,36 +371,26 @@ impl Engine {
                 response["summary"] = result.summary.clone();
                 Ok(response)
             }
-            ("POST", "/api/cleanup/trash") => {
-                let selected = body
-                    .get("items")
-                    .and_then(Value::as_array)
-                    .context("Select files to move to trash.")?;
-                if selected.is_empty() || selected.len() > 500 {
-                    bail!("Select between 1 and 500 files.");
+            ("POST", "/api/cleanup/keep") => {
+                let paths = Self::cleanup_selection(&folders, &body)?;
+                for path in paths.keys() {
+                    gallery::keep_file(&folders, path)?;
                 }
+                *lock(&self.gallery_cache)? = None;
+                // Computing suggestions reads the whole gallery: update the ones at hand instead.
+                let kept = paths.keys().map(String::as_str).collect();
+                lock(&self.cleanup_cache)?.retain(|_, results| results.forget(&kept));
+                Ok(json!({"ok":true}))
+            }
+            ("POST", "/api/cleanup/trash") => {
+                let paths = Self::cleanup_selection(&folders, &body)?;
                 let protected: std::collections::HashSet<_> = gallery::list_gallery(&folders)?
                     .into_iter()
                     .filter(|item| item["kept"] == true)
                     .filter_map(|item| item["path"].as_str().map(str::to_owned))
                     .collect();
-                let mut paths = std::collections::BTreeMap::new();
-                for item in selected {
-                    let relative = field(item, "path")?;
-                    let fingerprint = field(item, "fingerprint")?;
-                    if paths
-                        .insert(relative.to_string(), fingerprint.to_string())
-                        .is_some()
-                    {
-                        bail!("Duplicate selection.");
-                    }
-                    if protected.contains(relative) {
-                        bail!("A selected file is marked Keep; refresh the cleanup view.");
-                    }
-                    let path = files::media_path(&folders.gallery, relative)?;
-                    if cleanup::fingerprint(&path)? != fingerprint {
-                        bail!("A selected file has changed; refresh the cleanup view before continuing.");
-                    }
+                if paths.keys().any(|path| protected.contains(path)) {
+                    bail!("A selected file is marked Keep; refresh the cleanup view.");
                 }
                 let engine = self.clone();
                 self.tasks.start(move |context| {
@@ -482,25 +513,10 @@ impl Engine {
     }
 }
 
-pub fn listing(folder: &Path) -> Result<Vec<Value>> {
-    let mut items = vec![];
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        let path = entry.path();
-        if entry.file_type()?.is_symlink()
-            || !entry.file_type()?.is_file()
-            || !path
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("zip"))
-        {
-            continue;
-        }
-        items.push(
-            json!({"name":entry.file_name().to_string_lossy(), "size":entry.metadata()?.len()}),
-        );
-    }
-    items.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    Ok(items)
+fn is_zip(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+        && !files::is_system_file(path)
 }
 
 pub fn paginate<T: serde::Serialize>(items: &[T], page: usize) -> Value {

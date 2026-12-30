@@ -9,11 +9,7 @@ fn main() -> Result<()> {
             .nth(1)
             .context("Usage: performance_probe ARCHIVE_ROOT")?,
     );
-    let folders = Folders {
-        inputs: root.join("inputs"),
-        gallery: root.join("gallery"),
-        exports: root.join("exports"),
-    };
+    let folders = Folders::open(&root)?;
     let mut runs = Vec::new();
     for _ in 0..3 {
         let start = Instant::now();

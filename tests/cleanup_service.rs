@@ -18,19 +18,12 @@ struct Fixture {
 impl Fixture {
     fn new() -> Result<Self> {
         let root = tempfile::tempdir()?;
-        let folders = Folders {
-            inputs: root.path().join("inputs"),
-            gallery: root.path().join("gallery"),
-            exports: root.path().join("exports"),
-        };
-        for path in [&folders.inputs, &folders.gallery, &folders.exports] {
-            fs::create_dir(path)?;
-        }
+        let folders = Folders::open(root.path())?;
         let engine = Engine::new(root.path().join("settings.json"), root.path().join("cache"))?;
-        engine.request("POST", "/api/settings", serde_json::to_value(&folders)?)?;
+        engine.request("POST", "/api/settings", json!({"root": folders.root}))?;
         Ok(Self {
             engine,
-            folders: folders.validate()?,
+            folders,
             _root: root,
         })
     }
@@ -150,6 +143,39 @@ fn keep_removes_suggestions_and_forged_selection_cannot_trash_kept_file() -> Res
     assert!(other.exists());
     assert!(!fixture.engine.tasks.running());
     assert_eq!(fixture.get("/api/trash")?["total"], 0);
+    Ok(())
+}
+
+#[test]
+fn keeping_a_group_updates_the_suggestions_at_hand() -> Result<()> {
+    let fixture = Fixture::new()?;
+    for name in ["a.png", "b.png"] {
+        fixture.image(name, true)?;
+    }
+    fixture.post("/api/tasks", json!({"action":"analyze"}))?;
+    fixture.wait_success()?;
+    let view = "/api/cleanup?mode=similar";
+    let groups = fixture.get(view)?;
+    assert_eq!(groups["total"], 1);
+    let items = groups["items"][0]["items"].clone();
+    let forged = json!({"items":[{"path":items[0]["path"],"fingerprint":"forged"}]});
+    assert!(fixture.post("/api/cleanup/keep", forged).is_err());
+    assert_eq!(
+        fixture.get("/api/cleanup?mode=large&min_bytes=0")?["total"],
+        2
+    );
+    fixture.post("/api/cleanup/keep", json!({"items":items}))?;
+    for refresh in ["", "&refresh=1"] {
+        let after = fixture.get(&format!("{view}{refresh}"))?;
+        assert_eq!(after["total"], 0);
+        assert_eq!(after["summary"]["groups"], 0);
+        assert_eq!(after["summary"]["reclaimable"], 0);
+        assert_eq!(after["summary"]["eligible"], 0);
+        assert_eq!(after["summary"]["kept_excluded"], 2);
+    }
+    let large = fixture.get("/api/cleanup?mode=large&min_bytes=0")?;
+    assert_eq!(large["total"], 0);
+    assert_eq!(fixture.get("/api/gallery?review=pending")?["total"], 0);
     Ok(())
 }
 
@@ -334,7 +360,7 @@ fn cleanup_rejects_unknown_and_out_of_range_filters() -> Result<()> {
         "/api/cleanup?min_bytes=-1",
         "/api/cleanup?gap_seconds=0",
         "/api/cleanup?gap_seconds=61",
-        "/api/cleanup?distance=11",
+        "/api/cleanup?distance=13",
         "/api/cleanup?quality_threshold=NaN",
         "/api/cleanup?quality_threshold=-1",
         "/api/cleanup?quality_threshold=5001",

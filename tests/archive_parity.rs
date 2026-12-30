@@ -1,8 +1,8 @@
 use anyhow::Result;
 use gpexit_core::{
-    archive::{export_archives, import_archives},
+    archive::import_archives,
     config::Folders,
-    files, gallery,
+    files, gallery, library,
     task::{TaskContext, TaskManager},
 };
 use serde_json::{json, Value};
@@ -23,21 +23,14 @@ struct Fixture {
 impl Fixture {
     fn new() -> Result<Self> {
         let root = tempfile::tempdir()?;
-        let folders = Folders {
-            inputs: root.path().join("inputs"),
-            gallery: root.path().join("gallery"),
-            exports: root.path().join("exports"),
-        };
-        for path in [&folders.inputs, &folders.gallery, &folders.exports] {
-            fs::create_dir(path)?;
-        }
+        let folders = Folders::open(root.path())?;
         Ok(Self {
             _root: root,
             folders,
         })
     }
     fn zip(&self, name: &str, entries: &[(&str, &[u8])], password: &str) -> Result<PathBuf> {
-        let path = self.folders.inputs.join(name);
+        let path = self._root.path().join(name);
         let mut archive = ZipWriter::new(File::create(&path)?);
         let mut options =
             FileOptions::<()>::default().compression_method(CompressionMethod::Deflated);
@@ -258,12 +251,12 @@ fn manual_decisions_survive_aes_export_rebuild_and_local_choices_win() -> Result
         "2013-06-07",
     )?;
     fixture.import(&[source], "", 4)?;
-    let exported = export_archives(&fixture.folders, "secret", &TaskContext::default())?;
-    assert!(exported["archives"]
+    let exported = library::update(&fixture.folders, "secret", &TaskContext::default())?;
+    assert!(exported["updated"]
         .as_array()
         .unwrap()
         .contains(&json!("2013.zip")));
-    let archive_path = fixture.folders.exports.join("2013.zip");
+    let archive_path = fixture.folders.root.join("2013.zip");
     let mut archive = ZipArchive::new(File::open(&archive_path)?)?;
     assert!(archive.by_name("2013/06/photos/IMG_20140607.jpg").is_err());
     let fresh = Fixture::new()?;
@@ -330,9 +323,8 @@ fn trash_decisions_skip_reimport_and_never_enter_exports() -> Result<()> {
     let counts = fixture.import(&[source], "", 4)?;
     assert_eq!(counts["resumed"], 1);
     assert!(files::media_files(&fixture.folders.gallery)?.is_empty());
-    export_archives(&fixture.folders, "", &TaskContext::default())?;
-    let archive = ZipArchive::new(File::open(fixture.folders.exports.join("2020.zip"))?)?;
-    assert_eq!(archive.len(), 0);
+    library::update(&fixture.folders, "", &TaskContext::default())?;
+    assert!(!fixture.folders.root.join("2020.zip").exists());
     assert_eq!(
         gallery::restore_file(&fixture.folders, &entry)?,
         "2020/01/photos/IMG_20200102.jpg"
@@ -454,7 +446,7 @@ fn traditional_zipcrypto_input_is_supported_without_external_runtime() -> Result
         "5f32303230303130322e6a70675554050003e97af36a75780b000104f501",
         "00000400000000504b0506000000000100010056000000830000000000"
     ))?;
-    let source = fixture.folders.inputs.join("zipcrypto.zip");
+    let source = fixture._root.path().join("zipcrypto.zip");
     fs::write(&source, bytes)?;
     assert!(fixture
         .import(std::slice::from_ref(&source), "wrong", 2)
@@ -486,5 +478,17 @@ fn import_rejects_symlinked_gallery_destination() -> Result<()> {
     )?;
     assert!(fixture.import(&[source], "", 4).is_err());
     assert_eq!(fs::read_dir(outside.path())?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn import_removes_staging_left_by_an_interrupted_run() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let stale = fixture.folders.gallery.join(".import-interrupted");
+    fs::create_dir(&stale)?;
+    fs::write(stale.join(".tmpabc"), b"partial")?;
+    let input = fixture.zip("one.zip", &[("album/IMG_20200102.jpg", b"photo")], "")?;
+    assert_eq!(fixture.import(&[input], "", 1)?["imported"], 1);
+    assert!(!stale.exists());
     Ok(())
 }

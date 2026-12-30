@@ -1412,7 +1412,7 @@ dependencies = [
 
 [[package]]
 name = "gpexit-desktop"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1425,6 +1425,7 @@ dependencies = [
  "regex",
  "rfd",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.1",

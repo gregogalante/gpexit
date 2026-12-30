@@ -17,18 +17,9 @@ struct Fixture {
 impl Fixture {
     fn new() -> Result<Self> {
         let root = tempfile::tempdir()?;
-        let folders = Folders {
-            inputs: root.path().join("inputs"),
-            gallery: root.path().join("gallery"),
-            exports: root.path().join("exports"),
-        };
-        for path in [&folders.inputs, &folders.gallery, &folders.exports] {
-            fs::create_dir(path)?;
-        }
-        Ok(Self {
-            root,
-            folders: folders.validate()?,
-        })
+        fs::create_dir(root.path().join("archive"))?;
+        let folders = Folders::open(&root.path().join("archive"))?;
+        Ok(Self { root, folders })
     }
     fn engine(&self) -> Result<Arc<Engine>> {
         Engine::new(
@@ -38,11 +29,7 @@ impl Fixture {
     }
     fn configured(&self) -> Result<Arc<Engine>> {
         let engine = self.engine()?;
-        let state = engine.request(
-            "POST",
-            "/api/settings",
-            serde_json::to_value(&self.folders)?,
-        )?;
+        let state = engine.request("POST", "/api/settings", json!({"root": self.folders.root}))?;
         assert_eq!(state["configured"], true);
         Ok(engine)
     }
@@ -72,8 +59,7 @@ fn settings_are_required_before_reading_or_modifying_data() -> Result<()> {
     assert_eq!(get(&engine, "/api/settings")?["configured"], false);
     let state = get(&engine, "/api/state")?;
     assert_eq!(state["configured"], false);
-    assert_eq!(state["inputs"], json!([]));
-    assert_eq!(state["exports"], json!([]));
+    assert_eq!(state["library"], Value::Null);
     for (method, path, body) in [
         ("GET", "/api/gallery", Value::Null),
         ("GET", "/api/storage", Value::Null),
@@ -102,39 +88,15 @@ fn configured_folders_persist_after_reopening_engine() -> Result<()> {
 }
 
 #[test]
-fn overlapping_directories_are_rejected_without_persisting_settings() -> Result<()> {
+fn invalid_archive_folders_are_rejected_without_persisting_settings() -> Result<()> {
     let fixture = Fixture::new()?;
     let engine = fixture.engine()?;
-    let mut folders = fixture.folders.clone();
-    folders.exports = folders.gallery.clone();
-    assert!(engine
-        .request("POST", "/api/settings", serde_json::to_value(folders)?)
-        .is_err());
-    let nested = fixture.folders.gallery.join("nested");
-    fs::create_dir(&nested)?;
-    let mut folders = fixture.folders.clone();
-    folders.inputs = nested;
-    assert!(engine
-        .request("POST", "/api/settings", serde_json::to_value(folders)?)
-        .is_err());
+    let missing = fixture.root.path().join("missing");
+    for body in [json!({}), json!({"root": missing})] {
+        assert!(engine.request("POST", "/api/settings", body).is_err());
+    }
     assert_eq!(get(&engine, "/api/settings")?["configured"], false);
     assert!(!fixture.root.path().join("settings/folders.json").exists());
-    Ok(())
-}
-
-#[cfg(unix)]
-#[test]
-fn aliased_directories_are_rejected_after_symlink_resolution() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let engine = fixture.engine()?;
-    let alias = fixture.root.path().join("gallery-alias");
-    std::os::unix::fs::symlink(&fixture.folders.gallery, &alias)?;
-    let mut folders = fixture.folders.clone();
-    folders.exports = alias;
-    assert!(engine
-        .request("POST", "/api/settings", serde_json::to_value(folders)?)
-        .is_err());
-    assert_eq!(get(&engine, "/api/settings")?["configured"], false);
     Ok(())
 }
 
@@ -155,29 +117,30 @@ fn gallery_lock_prevents_a_second_engine_from_operating() -> Result<()> {
 }
 
 #[test]
-fn state_lists_case_insensitive_regular_zip_files_only() -> Result<()> {
+fn state_lists_yearly_zips_only() -> Result<()> {
     let fixture = Fixture::new()?;
-    fs::write(fixture.folders.inputs.join("first.ZIP"), b"zip-one")?;
-    fs::write(fixture.folders.inputs.join("second.zip"), b"zip-two")?;
-    fs::write(fixture.folders.inputs.join("notes.txt"), b"notes")?;
-    fs::create_dir(fixture.folders.inputs.join("directory.zip"))?;
-    fs::write(fixture.folders.exports.join("2014.ZiP"), b"export")?;
+    let root = &fixture.folders.root;
+    for name in [
+        "2014.zip",
+        "Unknown year.zip",
+        "takeout.zip",
+        "._2014.zip",
+        "2015.txt",
+    ] {
+        fs::write(root.join(name), b"content")?;
+    }
+    fs::create_dir(root.join("2016.zip"))?;
     #[cfg(unix)]
-    std::os::unix::fs::symlink(
-        fixture.folders.inputs.join("first.ZIP"),
-        fixture.folders.inputs.join("linked.zip"),
-    )?;
+    std::os::unix::fs::symlink(root.join("2014.zip"), root.join("2017.zip"))?;
     let engine = fixture.configured()?;
     let state = get(&engine, "/api/state")?;
-    let names: Vec<_> = state["inputs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|value| value["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, ["first.ZIP", "second.zip"]);
-    assert_eq!(state["inputs"][0]["size"], 7);
-    assert_eq!(state["exports"][0]["name"], "2014.ZiP");
+    assert_eq!(
+        state["library"]["volumes"],
+        json!([
+            {"name": "2014.zip", "size": 7, "loaded": false},
+            {"name": "Unknown year.zip", "size": 7, "loaded": false},
+        ])
+    );
     Ok(())
 }
 
@@ -302,7 +265,7 @@ fn report_quotes_commas_and_quotes_in_relative_paths() -> Result<()> {
 }
 
 #[test]
-fn export_password_confirmation_rejects_mismatches_without_starting_task() -> Result<()> {
+fn a_new_archive_needs_its_password_twice() -> Result<()> {
     let fixture = Fixture::new()?;
     let engine = fixture.configured()?;
     for body in [
@@ -314,7 +277,7 @@ fn export_password_confirmation_rejects_mismatches_without_starting_task() -> Re
         assert!(error.to_string().contains("do not match"));
         assert!(!engine.tasks.running());
     }
-    assert_eq!(fs::read_dir(&fixture.folders.exports)?.count(), 0);
+    assert_eq!(fs::read_dir(&fixture.folders.root)?.count(), 1);
     Ok(())
 }
 
@@ -323,8 +286,8 @@ fn task_routes_import_and_export_real_zip_contents() -> Result<()> {
     let fixture = Fixture::new()?;
     let name = "IMG_20140607_154612.jpg";
     let relative = format!("2014/12/photos/{name}");
-    let input = fixture.folders.inputs.join("takeout.zip");
-    let mut archive = zip::ZipWriter::new(File::create(input)?);
+    let input = fixture.root.path().join("takeout.zip");
+    let mut archive = zip::ZipWriter::new(File::create(&input)?);
     let options = zip::write::FileOptions::<()>::default();
     archive.start_file(format!("album/{name}"), options)?;
     archive.write_all(b"imported photo bytes")?;
@@ -337,7 +300,7 @@ fn task_routes_import_and_export_real_zip_contents() -> Result<()> {
     engine.request(
         "POST",
         "/api/tasks",
-        json!({"action":"import","inputs":["takeout.zip"],"workers":2}),
+        json!({"action":"import","inputs":[input]}),
     )?;
     engine.tasks.wait();
     assert_eq!(
@@ -363,7 +326,7 @@ fn task_routes_import_and_export_real_zip_contents() -> Result<()> {
         "{:?}",
         engine.tasks.status().log
     );
-    let mut exported = zip::ZipArchive::new(File::open(fixture.folders.exports.join("2014.zip"))?)?;
+    let mut exported = zip::ZipArchive::new(File::open(fixture.folders.root.join("2014.zip"))?)?;
     let mut bytes = Vec::new();
     exported.by_name(&relative)?.read_to_end(&mut bytes)?;
     assert_eq!(bytes, b"imported photo bytes");
@@ -433,7 +396,7 @@ fn failed_settings_write_keeps_previous_folders_and_gallery_lock() -> Result<()>
         .request(
             "POST",
             "/api/settings",
-            serde_json::to_value(&second.folders)?
+            json!({"root": second.folders.root})
         )
         .is_err());
     assert_eq!(engine.configured_folders()?, first.folders);
@@ -442,18 +405,52 @@ fn failed_settings_write_keeps_previous_folders_and_gallery_lock() -> Result<()>
         second.root.path().join("contender-cache"),
     )?;
     assert!(contender
-        .request(
-            "POST",
-            "/api/settings",
-            serde_json::to_value(&first.folders)?
-        )
+        .request("POST", "/api/settings", json!({"root": first.folders.root}))
         .is_err());
     assert!(contender
         .request(
             "POST",
             "/api/settings",
-            serde_json::to_value(&second.folders)?
+            json!({"root": second.folders.root})
         )
         .is_ok());
+    Ok(())
+}
+
+// Windows cannot rename a directory holding an open lock file.
+#[cfg(unix)]
+#[test]
+fn disconnected_folders_pause_the_archive_and_resume_when_they_return() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.photo("2020/01/photos/a.jpg")?;
+    let engine = fixture.configured()?;
+    let unplugged = fixture.root.path().join("unplugged");
+    fs::rename(&fixture.folders.root, &unplugged)?;
+    let state = get(&engine, "/api/state")?;
+    assert_eq!(state["configured"], false);
+    assert!(state["error"].as_str().unwrap().contains("not available"));
+    assert!(get(&engine, "/api/gallery").is_err());
+    let restarted = fixture.engine()?;
+    assert_eq!(get(&restarted, "/api/state")?["configured"], false);
+    drop(restarted);
+    fs::rename(&unplugged, &fixture.folders.root)?;
+    let state = get(&engine, "/api/state")?;
+    assert_eq!(state["configured"], true);
+    assert_eq!(state["error"], Value::Null);
+    assert_eq!(get(&engine, "/api/gallery")?["total"], 1);
+    assert!(get(&fixture.engine()?, "/api/state")?["error"]
+        .as_str()
+        .unwrap()
+        .contains("already open"));
+    Ok(())
+}
+
+#[test]
+fn apple_double_companions_are_not_media() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.photo("2020/01/photos/a.jpg")?;
+    fixture.photo("2020/01/photos/._a.jpg")?;
+    let engine = fixture.configured()?;
+    assert_eq!(get(&engine, "/api/gallery")?["total"], 1);
     Ok(())
 }
